@@ -21,7 +21,7 @@ const ROOMS = [ // [room, items]
   ['Compliance', ['Smoke Detector/CO Detector: 1 per floor', 'Electric Panel', 'Heater/AC/Thermostat', 'Water Heater']]
 ];
 const CATS = ['Cosmetic', 'Compliance', 'Code'];
-const VERSION = 12; // Shown on the first screen. Keep it the same as the number in sw.js.
+const VERSION = 13; // Shown on the first screen. Keep it the same as the number in sw.js.
 const MAX_SIDE = 1600, QUALITY = 0.75; // Photo shrinking.
 
 // ---------- Small helpers ----------
@@ -33,7 +33,7 @@ const mb = b => b < 1e5 ? 'under 0.1 MB' : (b / 1e6).toFixed(1) + ' MB';
 const day = t => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 // ---------- Storage: everything stays in this browser on this phone ----------
-let db, R = null, all = [], url = {}, stream = null, msg = '', warned = '', undo = null, file = null, broken = '', building = false, listY = 0, stuck = false, sharing = false;
+let db, R = null, all = [], url = {}, stream = null, msg = '', warned = '', undo = null, file = null, broken = '', building = false, listY = 0, stuck = false, sharing = false, oneByOne = false, saveUrl = '';
 const ask = q => new Promise((y, n) => { q.onsuccess = () => y(q.result); q.onerror = () => n(q.error); });
 const finish = t => new Promise((y, n) => { t.oncomplete = y; t.onerror = t.onabort = () => n(t.error); });
 const openDb = () => { const q = indexedDB.open('conditions', 1); q.onupgradeneeded = () => { q.result.createObjectStore('reports', { keyPath: 'id' }); q.result.createObjectStore('photos').createIndex('r', 'r'); }; return ask(q); };
@@ -88,7 +88,7 @@ const up = `<button data-a="rooms" aria-label="All rooms" style="width:46px;padd
 const V = {
   home() {
     const old = all.filter(r => r.shared && r.changed <= r.shared); // Shared, with nothing changed since.
-    return head('Condition reports', all.length ? plural(all.length, 'report') + ' on this phone, ' + mb(all.reduce((a, r) => a + size(r), 0)) : 'Nothing on this phone yet') + `<main>${warn()}${old.length ? `<p id="tidy"><b>${plural(old.length, 'shared report')} still on this phone, using ${mb(old.reduce((a, r) => a + size(r), 0))}.</b> Check that the upload finished in Google Drive, then delete what you no longer need here.</p>` : ''}
+    return head('Condition reports', all.length ? plural(all.length, 'report') + ' on this phone, ' + mb(all.reduce((a, r) => a + size(r), 0)) : 'Nothing on this phone yet') + `<main>${warn()}${old.length ? `<p id="tidy"><b>${plural(old.length, 'shared report')} still on this phone, using ${mb(old.reduce((a, r) => a + size(r), 0))}.</b> Check that they are in Google Drive or on your laptop, then delete what you no longer need here.</p>` : ''}
     ${all.map(r => `<div class="card"><b>${esc(r.name || 'Inspection ' + r.insp)}</b><p class="mut">Inspection ${esc(r.insp)}, ${plural(Object.keys(r.ph).length, 'photo')}, ${mb(size(r))}<br>${r.shared ? (r.changed > r.shared ? 'Changed since you last shared it' : 'Shared ' + esc(day(r.shared))) : 'Not shared yet'}</p>
     <div class="row"><button data-a="open" data-id="${r.id}">Open</button><button data-a="askDelete" data-id="${r.id}">Delete</button></div></div>`).join('') || '<p>Start a report before you walk the home. It saves on this phone as you go, even without a signal.</p>'}
     <p class="mut" style="margin-top:20px">Version ${VERSION}</p></main><footer><button class="y w" data-a="create">New report</button></footer>`;
@@ -137,15 +137,16 @@ const V = {
     ${sec('Flagged for follow-up', fl, a => a.o.t)}${cats}${sec('Done without a photo', np, () => '')}${sec('Still to do', miss, () => '')}</main><footer><button class="y w" data-a="send">Share report</button></footer>`;
   },
   send() {
-    const A = flat(), miss = A.filter(a => !a.o.s).length, bad = A.filter(a => unfinished(a.o.t)), out = A.filter(a => a.o.s === 'ok' || a.o.s === 'flag'), own = out.filter(a => extras(a.r).includes(a.i)), gone = sent(), many = file?.length > 1, nxt = file ? file.findIndex((f, k) => !gone.includes(k)) : -1;
+    const A = flat(), miss = A.filter(a => !a.o.s).length, bad = A.filter(a => unfinished(a.o.t)), out = A.filter(a => a.o.s === 'ok' || a.o.s === 'flag'), own = out.filter(a => extras(a.r).includes(a.i)), gone = sent(), many = file?.length > 1, nxt = file ? file.findIndex((f, k) => !gone.includes(k)) : -1, together = many && !gone.length && !oneByOne, unsure = R.saving === R.changed && !(R.shared >= R.changed);
     return head('Share report', 'Inspection ' + R.insp, 'review') + `<main>${warn()}
     <p>${plural(out.length, 'item')} and ${plural(out.reduce((n, a) => n + a.o.p.length, 0), 'photo')} will be shared.</p>
     ${miss ? `<p class="warn">${plural(miss, 'item')} still to do. They will be left blank in AppFolio, without their notes or photos.</p>` : ''}
     ${own.length ? `<h2>Items you added</h2><p>${own.map(a => `<b>${esc(a.r)}: ${esc(a.i)}</b>${added(a.r) ? ' (new room)' : ''}`).join('<br>')}</p><p>Before you use the extension, add these to the inspection in AppFolio, with the rooms and items spelled exactly the same. It skips any it cannot find.</p>` : ''}
-    ${bad.length ? `<p class="warn">Finish the note on ${esc(bad[0].r)}: ${esc(bad[0].i)} first. It has a category with nothing after it.</p><button class="w" data-a="item" data-r="${esc(bad[0].r)}" data-i="${esc(bad[0].i)}">Open that item</button>` : file ? many ? `<p>The report is in <b>${file.length} files</b>, because iPhones cannot share one this big. Share them one at a time. In the share menu, choose Drive, then the same folder each time.</p>${file.map((f, k) => `<button class="li" data-a="share" data-n="${k}">${gone.includes(k) ? '✓ ' : ''}File ${k + 1} of ${file.length}, ${mb(f.size)}${gone.includes(k) ? ', shared' : ''}<small>${esc(f.rooms[0])}${f.rooms.length > 1 ? ' to ' + esc(f.rooms.at(-1)) : ''}</small></button>`).join('')}` : `<p>The file is ready (${mb(file[0].size)}). In the share menu, choose Drive, then a folder.</p>` : '<p>First, get the photos and notes ready to share.</p>'}
+    ${bad.length ? `<p class="warn">Finish the note on ${esc(bad[0].r)}: ${esc(bad[0].i)} first. It has a category with nothing after it.</p><button class="w" data-a="item" data-r="${esc(bad[0].r)}" data-i="${esc(bad[0].i)}">Open that item</button>` : file ? many ? `<p>The report is in <b>${file.length} files</b>, because iPhones cannot share one this big. ${together ? 'Try sharing them all together first.' : 'Share them one at a time.'} In the share menu, choose Drive, then ${together ? 'a folder' : 'the same folder each time'}.</p><h2>Or save one file</h2><p>This skips the share menu. If the phone asks where to save it, choose iCloud Drive to get it on your Mac.</p><button class="w" data-a="saveOne">Save as one file, ${mb(file.whole.size)}</button><h2>Or share one at a time</h2>${file.map((f, k) => `<button class="li" data-a="share" data-n="${k}">${gone.includes(k) ? '✓ ' : ''}File ${k + 1} of ${file.length}, ${mb(f.size)}${gone.includes(k) ? ', shared' : ''}<small>${esc(f.rooms[0])}${f.rooms.length > 1 ? ' to ' + esc(f.rooms.at(-1)) : ''}</small></button>`).join('')}` : `<p>The file is ready (${mb(file[0].size)}). In the share menu, choose Drive, then a folder.</p>` : '<p>First, get the photos and notes ready to share.</p>'}
+    ${unsure ? `<h2>Did the one file save?</h2><p>Open the Files app and look in Downloads or iCloud Drive for <b>condition-report-${esc(R.insp)}</b>.${file?.whole ? ` It should be about ${mb(file.whole.size)}.` : ''} Then check that it reached your laptop.</p><button class="w" data-a="savedOne">Yes, it is on my laptop</button>` : ''}
     <progress id="bar" max="1" value="0" ${building ? '' : 'hidden'}></progress>
-    ${R.shared ? `<h2>After it is in Google Drive</h2><p>Open Drive and check that ${many ? `all ${file.length} files` : 'the upload'} finished${many ? ' uploading' : ''}. Then you can delete this report to free ${mb(size(R))}.</p><button class="w" data-a="askDelete" data-id="${R.id}">Delete from this phone</button>` : ''}</main>
-    <footer><p id="msg" aria-live="polite">${esc(msg)}</p>${stuck && file && cap > 5e6 ? '<button class="w" style="margin-bottom:8px" data-a="smaller">Make smaller files</button>' : ''}${bad.length ? '' : file ? nxt < 0 ? '' : `<button class="y w" data-a="share" data-n="${nxt}">${many ? `Share file ${nxt + 1} of ${file.length}` : 'Share to Drive or AirDrop'}</button>` : building ? '' : '<button class="y w" data-a="build">Prepare to share</button>'}</footer>`;
+    ${R.shared ? `<h2>After it is off this phone</h2><p>Check that the whole report is in Google Drive or on your laptop${many ? `: all ${file.length} files, or the one big file` : ''}. Then you can delete this report to free ${mb(size(R))}.</p><button class="w" data-a="askDelete" data-id="${R.id}">Delete from this phone</button>` : ''}</main>
+    <footer><p id="msg" aria-live="polite">${esc(msg)}</p>${stuck && file && cap > 5e6 ? '<button class="w" style="margin-bottom:8px" data-a="smaller">Make smaller files</button>' : ''}${bad.length ? '' : file ? nxt < 0 ? '' : together ? `<button class="y w" data-a="shareAll">Share all ${file.length} files together</button>` : `<button class="y w" data-a="share" data-n="${nxt}">${many ? `Share file ${nxt + 1} of ${file.length}` : 'Share to Drive or AirDrop'}</button>` : building ? '' : '<button class="y w" data-a="build">Prepare to share</button>'}</footer>`;
   }
 };
 let canLive = !!navigator.mediaDevices?.getUserMedia;
@@ -213,15 +214,20 @@ async function build() { // The report's name or address is left out on purpose:
     out.push(']}');
     const one = new Blob(out); let to = parts.at(-1);
     if (!to || to.size + one.size > cap) parts.push(to = { size: 0, bits: [], rooms: new Set() });
-    to.bits.push(to.bits.length ? ',' : top, one); to.size += one.size; to.rooms.add(x.r);
+    if (to.bits.length) to.bits.push(',');
+    to.bits.push(one); to.size += one.size; to.rooms.add(x.r);
   }
   const d = new Date(), z = v => String(v).padStart(2, '0'), N = parts.length;
-  return parts.map((p, k) => Object.assign(new File([...p.bits, ']}'], `condition-report-${R.insp}-${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}${N > 1 ? `-part-${z(k + 1)}-of-${z(N)}` : ''}.json`, { type: 'application/json' }), { rooms: [...p.rooms] }));
+  const name = `condition-report-${R.insp}-${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`;
+  const files = parts.map((p, k) => Object.assign(new File([top, ...p.bits, ']}'], `${name}${N > 1 ? `-part-${z(k + 1)}-of-${z(N)}` : ''}.json`, { type: 'application/json' }), { rooms: [...p.rooms] }));
+  // The same report undivided, to save without the share menu. A plain data type makes the phone save it, not open it.
+  files.whole = new File([top, ...parts.flatMap((p, k) => k ? [',', ...p.bits] : p.bits), ']}'], name + '.json', { type: 'application/octet-stream' });
+  return files;
 }
-function shared(k) { // The report counts as shared only when every file has gone.
-  const done = [...new Set([...sent(), k])], all = done.length === file.length;
+function shared(...ks) { // The report counts as shared only when every file has gone.
+  const done = [...new Set([...sent(), ...ks])], all = done.length === file.length;
   R.sent = { at: R.changed, cap, done }; if (all) R.shared = Date.now();
-  keep(); msg = all ? 'Shared. Check Google Drive before deleting anything here.' : `File ${k + 1} shared. ${plural(file.length - done.length, 'file')} left.`; render();
+  keep(); msg = all ? 'Shared. Check Google Drive before deleting anything here.' : `File ${ks[0] + 1} shared. ${plural(file.length - done.length, 'file')} left.`; render();
 }
 
 // ---------- Buttons ----------
@@ -248,7 +254,7 @@ const A = {
     navigator.storage?.persist?.().catch(() => {});
   },
   setup: () => go({ s: 'setup' }), editInsp: () => { go({ s: 'setup' }); $('#insp').focus(); $('#insp').select(); }, rooms: () => { const y = /grid|item/.test(R.view.s) ? listY : 0; msg = ''; undo = null; go({ s: 'rooms' }); scrollTo(0, y); }, // Back to the same place in the list.
-  review: () => go({ s: 'review' }), send: () => { msg = ''; stuck = false; go({ s: 'send' }); },
+  review: () => go({ s: 'review' }), send: () => { msg = ''; stuck = oneByOne = false; go({ s: 'send' }); },
   grid: d => { if (R.view.s === 'rooms') listY = scrollY; msg = ''; go({ s: 'grid', r: d.r }); }, togrid: () => { msg = ''; undo = null; go({ s: 'grid', r: R.view.r }); },
   item: d => { msg = ''; undo = null; go({ s: 'item', r: d.r, i: d.i }); },
   start: () => { const r = room(R.view.r); msg = ''; go({ s: 'item', r: r[0], i: itemsOf(r).find(i => !get(key(r[0], i)).s) }); },
@@ -311,6 +317,22 @@ const A = {
     try { const f = await build(); if (R === rep) { file = f; msg = ''; } } catch (e) { msg = e.message || 'The report could not be prepared. Try again.'; }
     building = false; if (R === rep && R.view.s === 'send') render();
   },
+  async shareAll() { // One trip through the share menu. Whether a phone allows this much at once varies.
+    const rep = R, fs = file, fail = t => { if (R !== rep) return; oneByOne = true; msg = t + ' Share the files one at a time, or save one file.'; render(); };
+    if (sharing) return fail('The share menu is still busy.');
+    if (!navigator.canShare?.({ files: [...fs] })) return fail('This phone will not share all the files together.');
+    sharing = true;
+    try { await navigator.share({ files: [...fs] }); if (R === rep && file === fs) shared(...fs.keys()); }
+    catch (e) { fail(e.name === 'AbortError' ? 'Not shared.' : `Sharing them together did not work (${e.name}).`); }
+    finally { sharing = false; }
+  },
+  saveOne() { // The app is never told whether a save worked, so the report counts as shared only when the user says so.
+    const a = document.createElement('a'); URL.revokeObjectURL(saveUrl);
+    a.href = saveUrl = URL.createObjectURL(file.whole); a.download = file.whole.name;
+    R.saving = R.changed; keep(); msg = 'Saving started. Check the Files app before you rely on it.'; render();
+    document.body.append(a); a.click(); a.remove();
+  },
+  savedOne() { R.shared = Date.now(); delete R.saving; URL.revokeObjectURL(saveUrl); saveUrl = ''; keep(); msg = 'Marked as shared.'; render(); },
   smaller() { cap = Math.max(5e6, cap / 2); localStorage.setItem('cap', cap); stuck = false; file = null; return A.build(); },
   async share(d) { // Sharing must start straight from a tap, so the files are prepared beforehand.
     const k = Number(d.n), rep = R, f = file[k], fail = t => { if (R !== rep) return; stuck = true; msg = t; render(); };
@@ -323,7 +345,7 @@ const A = {
   },
   async askDelete(d) {
     const r = await ask(db.transaction('reports').objectStore('reports').get(d.id)), safe = r.shared && r.changed <= r.shared;
-    dialog(`<h1 id="dh">Delete ${esc(r.name || 'inspection ' + r.insp)}?</h1><p style="margin-top:10px">${safe ? 'You shared this report on ' + esc(day(r.shared)) + '. Make sure everything finished uploading to Google Drive.' : r.shared ? '<b>You changed this report after sharing it.</b> Those changes are only on this phone.' : '<b>You have not shared this report.</b> This phone has the only copy.'}</p><p>This removes ${plural(Object.keys(r.ph).length, 'photo')} and all notes from this phone. It cannot be undone.</p><div class="row"><button data-a="close">Keep it</button><button class="fl" data-a="remove" data-id="${r.id}">Delete</button></div>`);
+    dialog(`<h1 id="dh">Delete ${esc(r.name || 'inspection ' + r.insp)}?</h1><p style="margin-top:10px">${safe ? 'You shared this report on ' + esc(day(r.shared)) + '. Make sure all of it is in Google Drive or on your laptop.' : r.shared ? '<b>You changed this report after sharing it.</b> Those changes are only on this phone.' : '<b>You have not shared this report.</b> This phone has the only copy.'}</p><p>This removes ${plural(Object.keys(r.ph).length, 'photo')} and all notes from this phone. It cannot be undone.</p><div class="row"><button data-a="close">Keep it</button><button class="fl" data-a="remove" data-id="${r.id}">Delete</button></div>`);
   },
   async remove(d) {
     const t = db.transaction(['reports', 'photos'], 'readwrite'), s = t.objectStore('photos'), q = s.index('r').getAllKeys(d.id);

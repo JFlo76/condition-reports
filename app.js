@@ -1,0 +1,294 @@
+'use strict';
+{
+// ---------- The AppFolio template. Names must match AppFolio exactly. ----------
+const BED = ['Doors', 'Smoke/CO Detectors', 'Lights', 'Windows', 'Walls', 'Floors', 'Outlets', 'Closets', 'Heater'];
+const BATH = ['Doors', 'Lights', 'Fan', 'Windows', 'Walls', 'Floors', 'Vanity/Mirror', 'Sink', 'Drawers', 'Toilet', 'Shower/Tub', 'Outlets', 'Heater'];
+const HALL = ['Smoke/CO detector', 'Lights', 'Windows', 'Walls', 'Floors', 'Outlets', 'Closet'];
+const ROOMS = [ // [room, items, setup count it depends on, which one it is]
+  ['Door Codes/Lockbox', ['Doorcode/Lockbox']],
+  ['Entryway', ['Front Door', 'Doorbell', 'Lights', 'Walls', 'Floors', 'Outlets', 'Closet']],
+  ['Living Room', ['Doors', 'Smoke/CO Detector', 'Lights', 'Windows', 'Walls', 'Floors', 'Outlets', 'Heater']],
+  ['Kitchen', ['Doors', 'Lights', 'Windows', 'Walls', 'Floors', 'Refrigerator', 'Sink', 'Garbage disposal', 'Oven/Stove', 'Dishwasher', 'Microwave', 'Fan', 'Cabinets', 'Countertops', 'Outlets', 'Heater']],
+  ['Dining Room', ['Doors', 'Smoke/CO Detectors', 'Lights', 'Windows', 'Walls', 'Floors', 'Outlets'], 'dining', 1],
+  ['Hallway 1', HALL, 'halls', 1],
+  ...[1, 2, 3, 4, 5].map(n => ['Bedroom ' + n, BED, 'beds', n]),
+  ['Stairs', ['1-2', '2-3', '3-4'], 'stairs', 1],
+  ['Hallway 2', HALL, 'halls', 2],
+  ...[1, 2, 3, 4].map(n => ['Bathroom ' + n, BATH, 'baths', n]),
+  ['Exterior', ['Front Yard', 'Front Door', 'Back Door', 'Back Yard', 'Lights', 'Patio/Porch/Deck', 'Outlets']],
+  ['Cleaning', ['Kitchen', 'Living Room', 'Bathrooms', 'Bedrooms']],
+  ['Items', ['Personal Items Left Behind']],
+  ['Compliance', ['Smoke Detector/CO Detector: 1 per floor', 'Electric Panel', 'Heater/AC/Thermostat', 'Water Heater']]
+];
+const COUNTS = [['beds', 'Bedrooms', 0, 5], ['baths', 'Bathrooms', 0, 4], ['halls', 'Hallways', 0, 2], ['stairs', 'Flights of stairs', 0, 3], ['dining', 'Dining rooms', 0, 1]];
+const CATS = ['Cosmetic', 'Compliance', 'Code'];
+const MAX_SIDE = 1600, QUALITY = 0.75; // Photo shrinking.
+
+// ---------- Small helpers ----------
+const $ = s => document.querySelector(s), esc = t => String(t).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const I = d => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const ic = { back: I('<path d="M15 5l-7 7 7 7"/>'), cam: I('<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>'), ok: I('<path d="M5 12l5 5 9-10"/>'), flag: I('<path d="M6 21V4h12l-3 4 3 4H6"/>') };
+const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+const mb = b => b < 1e5 ? 'under 0.1 MB' : (b / 1e6).toFixed(1) + ' MB';
+const day = t => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+// ---------- Storage: everything stays in this browser on this phone ----------
+let db, R = null, all = [], url = {}, stream = null, msg = '', warned = '', undo = null, file = null, broken = '', building = false;
+const ask = q => new Promise((y, n) => { q.onsuccess = () => y(q.result); q.onerror = () => n(q.error); });
+const finish = t => new Promise((y, n) => { t.oncomplete = y; t.onerror = t.onabort = () => n(t.error); });
+const openDb = () => { const q = indexedDB.open('conditions', 1); q.onupgradeneeded = () => { q.result.createObjectStore('reports', { keyPath: 'id' }); q.result.createObjectStore('photos').createIndex('r', 'r'); }; return ask(q); };
+function save(photo) { // A photo and the report that points to it are saved together, or not at all.
+  const t = db.transaction(['reports', 'photos'], 'readwrite');
+  t.objectStore('reports').put(R);
+  if (photo) t.objectStore('photos').put({ r: R.id, b: photo.b }, photo.p);
+  return finish(t).then(() => { broken = ''; }, e => { broken = 'This phone could not save your last change. Free up space before you continue.'; if (!$('#broken')) $('main')?.insertAdjacentHTML('afterbegin', warn()); throw e; });
+}
+const keep = () => { save().catch(() => {}); };
+const changed = () => { R.changed = Date.now(); file = null; keep(); };
+const size = r => Object.values(r.ph).reduce((a, b) => a + b, 0);
+async function openReport(id) {
+  R = await ask(db.transaction('reports').objectStore('reports').get(id));
+  Object.values(url).forEach(u => URL.revokeObjectURL(u)); url = {}; file = null; undo = null; msg = '';
+  if (!R) return;
+  const used = new Set(Object.values(R.items).flatMap(i => i.p)), t = db.transaction('photos', 'readwrite'), s = t.objectStore('photos');
+  for (const p of Object.keys(R.ph)) {
+    if (!used.has(p)) { s.delete(p); delete R.ph[p]; continue; } // Removed earlier, past undo.
+    const x = await ask(s.get(p)); if (x) url[p] = URL.createObjectURL(new Blob([x.b], { type: 'image/jpeg' }));
+  }
+  localStorage.setItem('open', id); keep();
+}
+
+// ---------- Report logic ----------
+const room = n => ROOMS.find(r => r[0] === n), key = (r, i) => r + '|' + i;
+const itemsOf = r => r[0] === 'Stairs' ? r[1].slice(0, R.n.stairs) : r[1];
+const active = () => ROOMS.filter(r => !r[2] || R.n[r[2]] >= r[3]);
+const live = () => active().filter(r => !R.skip[r[0]]);
+const get = k => R.items[k] || { s: '', t: '', p: [] }, edit = k => R.items[k] || (R.items[k] = { s: '', t: '', p: [] });
+const done = r => itemsOf(r).filter(i => get(key(r[0], i)).s).length;
+const cur = () => R?.view.s === 'item' ? key(R.view.r, R.view.i) : null;
+const unfinished = t => t.split('\n').some(l => new RegExp('^(' + CATS.join('|') + '):\\s*$').test(l));
+const flat = () => live().flatMap(r => itemsOf(r).map(i => ({ r: r[0], i, o: get(key(r[0], i)) })));
+function nextRoom(n) { const L = live(), k = ROOMS.findIndex(r => r[0] === n); return L.filter(r => ROOMS.indexOf(r) > k).concat(L).find(r => r[0] !== n && done(r) < itemsOf(r).length)?.[0]; }
+
+// ---------- Screens ----------
+const say = t => { msg = t; const m = $('#msg'); if (m) m.textContent = t; };
+const warn = () => broken ? `<p id="broken" class="warn" role="alert">${esc(broken)}</p>` : '';
+const head = (t, sub, back, right = '') => `<header>${back ? `<button data-a="${back}" aria-label="Back" style="width:46px;padding:0">${ic.back}</button>` : ''}<div><h1>${esc(t)}</h1><small>${esc(sub)}</small></div>${right}</header>`;
+const rev = '<button data-a="review">Review</button>';
+const V = {
+  home() {
+    return head('Condition reports', all.length ? plural(all.length, 'report') + ' on this phone, ' + mb(all.reduce((a, r) => a + size(r), 0)) : 'Nothing on this phone yet') + `<main>${warn()}
+    ${all.map(r => `<div class="card"><b>${esc(r.name || 'Inspection ' + r.insp)}</b><p class="mut">Inspection ${esc(r.insp)}, ${plural(Object.keys(r.ph).length, 'photo')}, ${mb(size(r))}<br>${r.shared ? (r.changed > r.shared ? 'Changed since you last shared it' : 'Shared ' + esc(day(r.shared))) : 'Not shared yet'}</p>
+    <div class="row"><button data-a="open" data-id="${r.id}">Open</button><button data-a="askDelete" data-id="${r.id}">Delete</button></div></div>`).join('') || '<p>Start a report before you walk the home. It saves on this phone as you go, even without a signal.</p>'}
+    </main><footer><button class="y w" data-a="create">New report</button></footer>`;
+  },
+  setup() {
+    const k = live().reduce((a, r) => a + itemsOf(r).length, 0);
+    return head(R.started ? 'Report details' : 'New report', 'Saved on this phone', 'home') + `<main>${warn()}
+    <label for="insp">AppFolio inspection number or link</label><input type="text" id="insp" autocomplete="off" autocapitalize="off" value="${esc(R.insp)}" placeholder="477" aria-describedby="err">
+    <label for="name">Name (optional)</label><input type="text" id="name" autocomplete="off" value="${esc(R.name)}" placeholder="Address or nickname">
+    <label for="type">Report type</label><select id="type" style="margin:6px 0 14px"><option value="pre">Pre-Listing Condition Report</option><option value="other" ${R.type === 'other' ? 'selected' : ''}>Other report (no category buttons)</option></select>
+    ${COUNTS.map(c => `<div class="set"><span>${c[1]}</span><div class="step"><button data-a="dec" data-k="${c[0]}" aria-label="Fewer: ${c[1]}">−</button><b aria-live="polite">${R.n[c[0]]}</b><button data-a="inc" data-k="${c[0]}" aria-label="More: ${c[1]}">+</button></div></div>`).join('')}
+    <p style="margin-top:16px"><b>${k} items</b> to check, instead of 169 on the full form.</p></main>
+    <footer><p id="err" role="alert" style="margin:0 0 6px"></p><button class="y w" data-a="begin">${R.started ? 'Continue walkthrough' : 'Start walkthrough'}</button></footer>`;
+  },
+  rooms() {
+    return head(R.name || 'Inspection ' + R.insp, plural(live().reduce((a, r) => a + itemsOf(r).length - done(r), 0), 'item') + ' left', 'home', rev) + `<main style="padding-top:4px">${warn()}${active().map(r => {
+      const n = itemsOf(r).length, d = done(r), f = itemsOf(r).filter(i => get(key(r[0], i)).s === 'flag').length, x = R.skip[r[0]];
+      return `<button class="room" data-a="grid" data-r="${esc(r[0])}"><span style="flex:1">${esc(r[0])}<span class="bar" style="display:block"><i style="width:${x ? 0 : d / n * 100}%"></i></span></span><small style="width:108px;text-align:right">${x ? 'Not in home' : d + ' of ' + n + (f ? ', ' + f + ' flagged' : '')}</small></button>`;
+    }).join('')}<button class="w" style="margin-top:16px" data-a="setup">Report details</button></main>`;
+  },
+  grid() {
+    const r = room(R.view.r), x = R.skip[r[0]], n = itemsOf(r).length, d = done(r), nx = nextRoom(r[0]);
+    return head(r[0], x ? 'Not in this home' : d + ' of ' + n + ' done', 'rooms', rev) + `<main>${warn()}<p id="msg" aria-live="polite">${esc(msg)}</p>${x ? '<p>This room is skipped.</p>' : `<div class="grid">${itemsOf(r).map(i => {
+      const o = get(key(r[0], i)), p = o.p.find(q => url[q]);
+      return `<button class="tile ${o.s ? 'is' + o.s : ''}" data-a="item" data-r="${esc(r[0])}" data-i="${esc(i)}">${p ? `<img src="${url[p]}" alt="">` : ''}<span>${esc(i)}<em>${({ ok: 'OK', flag: 'Flagged', na: 'Not in home' })[o.s] || 'To do'}${o.p.length ? ', ' + plural(o.p.length, 'photo') : ''}${o.t.trim() ? ', note' : ''}</em></span></button>`;
+    }).join('')}</div>`}<button class="w" style="margin-top:16px" data-a="skip">${x ? 'Add this room back' : 'This room is not in the home'}</button></main>
+    <footer>${!x && d < n ? `<button class="y w" data-a="start">${ic.cam}${d ? 'Continue room' : 'Start room'}</button>` : nx ? `<button class="y w" data-a="grid" data-r="${esc(nx)}">Next: ${esc(nx)}</button>` : '<button class="y w" data-a="review">Review report</button>'}</footer>`;
+  },
+  item() {
+    const { r, i } = R.view, L = itemsOf(room(r)), k = L.indexOf(i), o = get(key(r, i)), last = o.p.filter(p => url[p]).pop();
+    return head(i, r + ', ' + (k + 1) + ' of ' + L.length, 'togrid', rev) + `<main><div class="view" id="view">${!stream && last ? `<img src="${url[last]}" alt="Latest photo of ${esc(i)}">` : !stream ? `<span>${ic.cam}<br>No photos of ${esc(i)} yet</span>` : ''}</div>
+    <div class="shoot">${stream ? `<button class="y snap" data-a="snap">${ic.cam}Take photo</button><button data-a="unlive">Close camera</button>` : `<label class="btn y">${ic.cam}Take photo<input id="file" type="file" accept="image/*" capture="environment"><span></span></label>${canLive ? '<button data-a="live">Live camera</button>' : ''}`}</div>
+    ${o.p.length ? `<div class="th">${o.p.map((p, n) => `<div><img src="${url[p] || ''}" alt="Photo ${n + 1}"><button data-a="del" data-p="${p}" aria-label="Remove photo ${n + 1}">×</button></div>`).join('')}${L.length > 1 ? '<button class="more" data-a="also">Use for more items</button>' : ''}</div>` : ''}
+    ${R.type === 'pre' ? `<div class="cat" role="group" aria-label="Start a note with">${CATS.map(c => `<button data-a="cat" data-c="${c}">${c}</button>`).join('')}</div>` : ''}
+    <label for="note" class="mut">Note for ${esc(i)}</label><div class="note"><textarea id="note" rows="3" placeholder="Type, or tap the microphone on your keyboard"></textarea></div>
+    <div class="row" style="margin-top:10px"><button data-a="prev" ${k ? '' : 'hidden'}>Previous</button><button data-a="na">Not in home</button><button data-a="next">Skip for now</button></div></main>
+    <footer>${warn()}<p id="msg" aria-live="polite">${esc(msg)}</p>${undo ? '<button class="w" data-a="undo" style="margin-bottom:8px">Undo remove photo</button>' : ''}<div class="row"><button class="fl" data-a="flag">${ic.flag}Flag</button><button class="ok" data-a="ok">${ic.ok}OK</button></div></footer>`;
+  },
+  review() {
+    const A = flat(), miss = A.filter(a => !a.o.s), fl = A.filter(a => a.o.s === 'flag'), np = A.filter(a => /ok|flag/.test(a.o.s) && !a.o.p.length);
+    const li = (a, t) => `<button class="li" data-a="item" data-r="${esc(a.r)}" data-i="${esc(a.i)}">${esc(a.r)}: ${esc(a.i)}${t ? `<small>${esc(t)}</small>` : ''}</button>`;
+    const sec = (h, l, t) => l.length ? `<h2>${h} (${l.length})</h2>` + l.map(a => li(a, t(a))).join('') : '';
+    const cats = R.type === 'pre' ? CATS.map(c => sec(c, A.flatMap(a => a.o.t.split('\n').filter(x => x.startsWith(c + ':')).map(x => ({ ...a, x }))), a => a.x.slice(c.length + 1).trim())).join('') : '';
+    return head('Review report', 'Inspection ' + R.insp, 'rooms') + `<main>${warn()}<div class="nums"><div><b>${A.length - miss.length}</b>done</div><div><b>${fl.length}</b>flagged</div><div><b>${miss.length}</b>left</div></div>
+    ${sec('Flagged for follow-up', fl, a => a.o.t)}${cats}${sec('Done without a photo', np, () => '')}${sec('Still to do', miss, () => '')}</main><footer><button class="y w" data-a="send">Share report</button></footer>`;
+  },
+  send() {
+    const A = flat(), miss = A.filter(a => !a.o.s).length, bad = A.filter(a => unfinished(a.o.t)), out = A.filter(a => a.o.s === 'ok' || a.o.s === 'flag');
+    return head('Share report', 'Inspection ' + R.insp, 'review') + `<main>${warn()}
+    <p>${plural(out.length, 'item')} and ${plural(out.reduce((n, a) => n + a.o.p.length, 0), 'photo')} will go in the file.</p>
+    ${miss ? `<p class="warn">${plural(miss, 'item')} still to do. They will be left blank in AppFolio, without their notes or photos.</p>` : ''}
+    ${bad.length ? `<p class="warn">Finish the note on ${esc(bad[0].r)}: ${esc(bad[0].i)} first. It has a category with nothing after it.</p><button class="w" data-a="item" data-r="${esc(bad[0].r)}" data-i="${esc(bad[0].i)}">Open that item</button>` : file ? `<p>The file is ready (${mb(file.size)}). In the share menu, choose Drive, then a folder.</p>` : '<p>First, put the photos and notes into one file.</p>'}
+    <p id="msg" aria-live="polite">${esc(msg)}</p><progress id="bar" max="1" value="0" ${building ? '' : 'hidden'}></progress>
+    ${R.shared ? `<h2>After it is in Google Drive</h2><p>Open Drive and check that the upload finished. Then you can delete this report to free ${mb(size(R))}.</p><button class="w" data-a="askDelete" data-id="${R.id}">Delete from this phone</button>` : ''}</main>
+    <footer>${bad.length ? '' : file ? '<button class="y w" data-a="share">Share to Drive or AirDrop</button>' : building ? '' : '<button class="y w" data-a="build">Prepare file</button>'}</footer>`;
+  }
+};
+let canLive = !!navigator.mediaDevices?.getUserMedia;
+const vid = document.createElement('video'); vid.playsInline = true; vid.muted = true; vid.setAttribute('playsinline', '');
+function render() {
+  const s = R ? R.view.s : 'home';
+  $('#app').innerHTML = V[s]();
+  if (s === 'item') { $('#note').value = get(cur()).t; if (stream) { vid.srcObject = stream; $('#view').append(vid); vid.play().catch(() => {}); } }
+}
+const closeCam = () => { stream?.getTracks().forEach(t => t.stop()); stream = null; };
+function go(v) { if (v.s !== 'item') closeCam(); R.view = v; warned = ''; keep(); render(); scrollTo(0, 0); }
+async function home() { closeCam(); R = null; localStorage.removeItem('open'); all = (await ask(db.transaction('reports').objectStore('reports').getAll())).sort((a, b) => b.made - a.made); render(); scrollTo(0, 0); }
+
+// ---------- Item actions ----------
+function forward(any) {
+  const { r, i } = R.view, L = itemsOf(room(r)), k = L.indexOf(i), rest = [...L.slice(k + 1), ...(any ? [] : L.slice(0, k))].find(x => any || !get(key(r, x)).s);
+  undo = null; go(rest ? { s: 'item', r, i: rest } : { s: 'grid', r });
+}
+function mark(s) {
+  const o = edit(cur());
+  if (s !== 'na') {
+    if (unfinished(o.t)) { say('Finish the note after the category, or delete it.'); $('#note').focus(); return; }
+    if (s === 'flag' && !o.t.trim()) { say('Add a note saying what needs follow-up.'); $('#note').focus(); return; }
+    if (!o.p.length && warned !== s) { warned = s; say('No photo yet. Tap ' + (s === 'ok' ? 'OK' : 'Flag') + ' again to continue without one.'); return; }
+  }
+  o.s = s; msg = R.view.i + ({ ok: ' marked OK.', flag: ' flagged.', na: ' marked not in home.' })[s]; changed(); forward(false);
+}
+// Browsers may put toBlob off until they are idle, so after a second make the JPEG directly.
+const toJpeg = c => new Promise(y => {
+  const late = setTimeout(() => { const t = atob(c.toDataURL('image/jpeg', QUALITY).split(',')[1]); y(new Blob([Uint8Array.from(t, x => x.charCodeAt(0))], { type: 'image/jpeg' })); }, 1000);
+  c.toBlob(b => { clearTimeout(late); y(b); }, 'image/jpeg', QUALITY);
+});
+async function addPhoto(src, w, h, k) {
+  const rep = R, f = Math.min(1, MAX_SIDE / Math.max(w, h)), c = document.createElement('canvas');
+  c.width = Math.round(w * f); c.height = Math.round(h * f); c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+  const blob = await toJpeg(c); c.width = c.height = 0;
+  if (!blob) throw new Error('empty photo');
+  const b = await blob.arrayBuffer(), p = 'p' + Date.now() + Math.random().toString(36).slice(2, 7);
+  if (R !== rep) return;
+  edit(k).p.push(p); R.ph[p] = b.byteLength; R.changed = Date.now(); file = null;
+  try { await save({ p, b }); } catch (e) { const o = edit(k); o.p = o.p.filter(x => x !== p); delete R.ph[p]; throw e; }
+  url[p] = URL.createObjectURL(blob); undo = null; msg = 'Photo saved.'; if (R === rep) render();
+}
+
+// ---------- Report file, in the format the Chrome extension reads ----------
+const b64 = b => new Promise((y, n) => { const f = new FileReader(); f.onload = () => y(f.result.slice(f.result.indexOf(',') + 1)); f.onerror = () => n(f.error); f.readAsDataURL(new Blob([b])); });
+async function build() { // The report's name or address is left out on purpose: AppFolio already has it.
+  const rows = [], out = [JSON.stringify({ format: 'condition-report', version: 1, inspection: R.insp, made: new Date().toISOString() }).slice(0, -1) + ',"items":['], here = new Set(live().map(r => r[0]));
+  for (const r of ROOMS) for (const i of r[1]) {
+    const inHome = here.has(r[0]) && itemsOf(r).includes(i), o = inHome ? get(key(r[0], i)) : { s: 'na', t: '', p: [] };
+    rows.push({ r: r[0], i, o: o.s === 'ok' || o.s === 'flag' ? o : { s: o.s, t: '', p: [] } });
+  }
+  const total = rows.reduce((a, x) => a + x.o.p.length, 0); let n = 0;
+  for (const [k, x] of rows.entries()) {
+    out.push((k ? ',' : '') + JSON.stringify({ room: x.r, item: x.i, status: x.o.s, note: x.o.t.trim() }).slice(0, -1) + ',"photos":[');
+    for (const [j, p] of x.o.p.entries()) {
+      const rec = await ask(db.transaction('photos').objectStore('photos').get(p));
+      if (!rec) throw new Error(`A photo of ${x.r}: ${x.i} is missing from this phone. Open that item, remove the blank photo and take it again.`);
+      out.push(new Blob([(j ? ',' : '') + JSON.stringify({ name: `${x.r}-${x.i}-${j + 1}.jpg`.replace(/[\/\\:]/g, '-') }).slice(0, -1) + ',"data":"', await b64(rec.b), '"}']));
+      const bar = $('#bar'); if (bar) bar.value = ++n / total;
+    }
+    out.push(']}');
+  }
+  out.push(']}');
+  const d = new Date(), z = v => String(v).padStart(2, '0');
+  return new File(out, `condition-report-${R.insp}-${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}.json`, { type: 'application/json' });
+}
+const shared = () => { R.shared = Date.now(); keep(); msg = 'Shared. Check Google Drive before deleting anything here.'; render(); };
+
+// ---------- Buttons ----------
+const step = (k, d) => { const c = COUNTS.find(c => c[0] === k); R.n[k] = Math.max(c[2], Math.min(c[3], R.n[k] + d)); changed(); render(); $(`[data-a=${d > 0 ? 'inc' : 'dec'}][data-k=${k}]`).focus(); };
+const dialog = h => { $('#dlg').innerHTML = h; $('#dlg').showModal(); };
+const A = {
+  home,
+  open: async d => { await openReport(d.id); render(); scrollTo(0, 0); },
+  create() { Object.values(url).forEach(u => URL.revokeObjectURL(u)); url = {}; file = null; msg = ''; R = { id: 'r' + Date.now(), insp: '', name: '', type: 'pre', n: { beds: 3, baths: 2, halls: 1, stairs: 1, dining: 1 }, skip: {}, items: {}, ph: {}, view: { s: 'setup' }, made: Date.now(), changed: Date.now(), shared: 0, started: false }; render(); scrollTo(0, 0); },
+  async begin() {
+    const v = $('#insp').value.trim(), m = v.match(/^\d+$/) || v.match(/\/inspections\/(\d+)/), no = m && (m[1] || m[0]);
+    if (!no) { $('#err').textContent = 'Enter the inspection number, such as 477, or paste its AppFolio link.'; $('#insp').focus(); return; }
+    const twin = (await ask(db.transaction('reports').objectStore('reports').getAll())).find(r => r.insp === no && r.id !== R.id);
+    if (twin) { $('#err').textContent = `This phone already has a report for inspection ${no}. Open that one, or delete it first.`; return; }
+    R.insp = no; R.name = $('#name').value.trim(); R.started = true; localStorage.setItem('open', R.id); changed(); go({ s: 'rooms' });
+    navigator.storage?.persist?.().catch(() => {});
+  },
+  setup: () => go({ s: 'setup' }), rooms: () => go({ s: 'rooms' }), review: () => go({ s: 'review' }), send: () => { msg = ''; go({ s: 'send' }); },
+  grid: d => { msg = ''; go({ s: 'grid', r: d.r }); }, togrid: () => { msg = ''; undo = null; go({ s: 'grid', r: R.view.r }); },
+  item: d => { msg = ''; undo = null; go({ s: 'item', r: d.r, i: d.i }); },
+  start: () => { const r = room(R.view.r); msg = ''; go({ s: 'item', r: r[0], i: itemsOf(r).find(i => !get(key(r[0], i)).s) }); },
+  skip: () => { const r = R.view.r; R.skip[r] = !R.skip[r]; msg = ''; changed(); R.skip[r] ? go({ s: 'rooms' }) : render(); },
+  inc: d => step(d.k, 1), dec: d => step(d.k, -1), ok: () => mark('ok'), flag: () => mark('flag'), na: () => mark('na'),
+  next: () => { msg = ''; forward(true); },
+  prev: () => { const { r, i } = R.view, L = itemsOf(room(r)); msg = ''; undo = null; go({ s: 'item', r, i: L[L.indexOf(i) - 1] }); },
+  async live() {
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } });
+      if (!cur()) { s.getTracks().forEach(t => t.stop()); return; }
+      closeCam(); stream = s; s.getVideoTracks()[0].onended = () => { if (stream === s) { stream = null; if (cur()) render(); } }; msg = '';
+    } catch (e) { if (e.name !== 'NotAllowedError') canLive = false; msg = e.name === 'NotAllowedError' ? 'Camera access is off for this app. Take photo still works.' : 'Live camera is not available. Take photo still works.'; }
+    if (cur()) render();
+  },
+  unlive: () => { closeCam(); render(); },
+  snap() { if (vid.videoWidth) addPhoto(vid, vid.videoWidth, vid.videoHeight, cur()).catch(() => say('That photo did not save. Try again.')); },
+  del: d => { const o = edit(cur()), n = o.p.indexOf(d.p); o.p.splice(n, 1); undo = { k: cur(), p: d.p, n }; msg = 'Photo removed.'; changed(); render(); },
+  undo: () => { edit(undo.k).p.splice(undo.n, 0, undo.p); undo = null; msg = 'Photo restored.'; changed(); render(); },
+  cat(d) {
+    const o = edit(cur()), L = o.t.trimEnd() ? o.t.trimEnd().split('\n') : []; if (L.length && unfinished(L[L.length - 1])) L.pop(); L.push(d.c + ': '); o.t = L.join('\n'); changed();
+    const n = $('#note'); n.value = o.t; n.focus(); n.setSelectionRange(o.t.length, o.t.length); say('');
+  },
+  also() {
+    const { r, i } = R.view, p = get(cur()).p.at(-1);
+    dialog(`<h1 id="dh">Use the latest photo for</h1>${itemsOf(room(r)).filter(x => x !== i).map((x, n) => `<label><input type="checkbox" id="s${n}" value="${esc(x)}" ${get(key(r, x)).p.includes(p) ? 'checked' : ''}>${esc(x)}</label>`).join('')}<div class="row" style="margin-top:14px"><button data-a="close">Cancel</button><button class="y" data-a="applyAlso" data-p="${p}">Save</button></div>`);
+  },
+  applyAlso: d => { let c = 0; document.querySelectorAll('#dlg input').forEach(e => { const o = edit(key(R.view.r, e.value)), n = o.p.indexOf(d.p); if (e.checked) { c++; if (n < 0) o.p.push(d.p); } else if (n >= 0) o.p.splice(n, 1); }); $('#dlg').close(); msg = 'Photo shared with ' + plural(c, 'other item') + '.'; changed(); render(); },
+  close: () => $('#dlg').close(),
+  async build() {
+    const rep = R; building = true; msg = 'Preparing the file. Keep the app open.'; render();
+    try { const f = await build(); if (R === rep) { file = f; msg = ''; } } catch (e) { msg = e.message || 'The file could not be made. Try again.'; }
+    building = false; if (R === rep && R.view.s === 'send') render();
+  },
+  async share() { // Sharing must start straight from a tap, so the file is prepared beforehand.
+    if (navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: file.name }); shared(); } catch (e) { say(e.name === 'AbortError' ? 'Not shared. The file is still ready.' : 'Sharing did not work. Try again.'); }
+    } else { const a = document.createElement('a'), u = URL.createObjectURL(file); a.href = u; a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 60000); shared(); }
+  },
+  async askDelete(d) {
+    const r = await ask(db.transaction('reports').objectStore('reports').get(d.id)), safe = r.shared && r.changed <= r.shared;
+    dialog(`<h1 id="dh">Delete ${esc(r.name || 'inspection ' + r.insp)}?</h1><p style="margin-top:10px">${safe ? 'You shared this report on ' + esc(day(r.shared)) + '. Make sure the file finished uploading to Google Drive.' : r.shared ? '<b>You changed this report after sharing it.</b> Those changes are only on this phone.' : '<b>You have not shared this report.</b> This phone has the only copy.'}</p><p>This removes ${plural(Object.keys(r.ph).length, 'photo')} and all notes from this phone. It cannot be undone.</p><div class="row"><button data-a="close">Keep it</button><button class="fl" data-a="remove" data-id="${r.id}">Delete</button></div>`);
+  },
+  async remove(d) {
+    const t = db.transaction(['reports', 'photos'], 'readwrite'), s = t.objectStore('photos'), q = s.index('r').getAllKeys(d.id);
+    q.onsuccess = () => { q.result.forEach(k => s.delete(k)); t.objectStore('reports').delete(d.id); };
+    try { await finish(t); } catch (e) { broken = 'That report could not be deleted. Try again.'; }
+    $('#dlg').close(); R = null; Object.values(url).forEach(u => URL.revokeObjectURL(u)); url = {}; file = null; await home();
+  }
+};
+document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) A[b.dataset.a](b.dataset); });
+document.addEventListener('input', e => {
+  if (e.target.id === 'note') { edit(cur()).t = e.target.value; changed(); say(''); }
+  if (e.target.id === 'insp') { R.insp = e.target.value.trim(); $('#err').textContent = ''; }
+  if (e.target.id === 'name') R.name = e.target.value;
+});
+document.addEventListener('change', async e => {
+  if (e.target.id === 'type') { R.type = e.target.value; if (R.started) changed(); }
+  if (e.target.id === 'file' && e.target.files[0]) {
+    const k = cur(), u = URL.createObjectURL(e.target.files[0]), im = new Image(), ready = new Promise((y, n) => { im.onload = y; im.onerror = n; });
+    im.src = u; say('Saving photo…');
+    const slow = setTimeout(() => say('Still saving that photo. If it does not appear below, take it again.'), 6000);
+    try { await ready; await addPhoto(im, im.naturalWidth, im.naturalHeight, k); } catch (x) { say('That photo did not save. Try again.'); }
+    clearTimeout(slow); URL.revokeObjectURL(u);
+  }
+});
+addEventListener('pagehide', closeCam);
+(async () => {
+  try { db = await openDb(); } catch (e) { $('#app').innerHTML = head('Condition reports', '') + '<main><p class="warn">This browser cannot save reports. Turn off Private Browsing and open the app again.</p></main>'; return; }
+  const id = localStorage.getItem('open'); if (id) await openReport(id);
+  if (R) render(); else await home();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+})();
+}

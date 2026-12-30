@@ -1,6 +1,6 @@
 // Keeps a copy of the app on the phone so it opens without a signal.
 // Raise the number whenever any file changes.
-const CACHE = 'conditions-v4';
+const CACHE = 'conditions-v5';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('conditions-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));

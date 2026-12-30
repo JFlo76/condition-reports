@@ -254,7 +254,7 @@ const A = {
   },
   async share() { // Sharing must start straight from a tap, so the file is prepared beforehand.
     if (navigator.canShare?.({ files: [file] })) {
-      try { await navigator.share({ files: [file], title: file.name }); shared(); } catch (e) { say(e.name === 'AbortError' ? 'Not shared. The file is still ready.' : 'Sharing did not work. Try again.'); }
+      try { await navigator.share({ files: [file] }); shared(); } catch (e) { say(e.name === 'AbortError' ? 'Not shared. The file is still ready.' : 'Sharing did not work. Try again.'); }
     } else { const a = document.createElement('a'), u = URL.createObjectURL(file); a.href = u; a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 60000); shared(); }
   },
   async askDelete(d) {

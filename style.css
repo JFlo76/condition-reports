@@ -44,6 +44,10 @@ header.one>div{min-width:0}header.one h1,header.one small,.cut{overflow:hidden;t
 /* Quick taps never zoom the screen. Pinching still does. */
 *{touch-action:manipulation}
 [data-view=item] main{padding-top:0}
+/* Typing: room below the note so it can move above the keyboard. */
+.cat,label[for=note]{scroll-margin-top:calc(env(safe-area-inset-top) + 10px)}
+#app[data-typing]{padding-bottom:100vh}[data-typing] footer{position:static}[data-typing] main{flex:none}
+dialog:has(input[type=text]){margin-top:calc(env(safe-area-inset-top) + 12px)}
 /* Phone held sideways: camera on the left at full height, every control in a column on the right. */
 @media (orientation:landscape) and (max-height:500px){
 #app[data-view=item]{--side:calc(12px + env(safe-area-inset-right));max-width:none;height:100vh;height:100dvh;min-height:0;display:grid;grid-template:auto minmax(0,1fr) auto/minmax(0,1fr) calc(288px + var(--side));padding-left:env(safe-area-inset-left)}
@@ -53,6 +57,7 @@ header.one>div{min-width:0}header.one h1,header.one small,.cut{overflow:hidden;t
 [data-view=item] header{padding-top:10px!important;padding-bottom:8px}[data-view=item] h1{font-size:17px}
 [data-view=item] main{overflow-y:auto;padding-bottom:12px}[data-view=item] footer{position:static;padding-top:6px;padding-bottom:max(8px,env(safe-area-inset-bottom))}
 [data-view=item] #msg{min-height:20px;margin-bottom:4px;font-size:14px;line-height:20px}
+#app[data-view=item][data-typing]{padding-bottom:0}[data-typing] header,[data-typing] footer{display:none}[data-typing] main{grid-row:1/4;padding-bottom:100vh!important}
 [data-view=item] .shoot{margin:10px 0}[data-view=item] .cat button{font-size:14px}[data-view=item] main .row button{padding:8px 6px;font-size:14px}
 /* The list of items in a room: full width, more items per row, Continue at the top. */
 #app[data-view=grid]{--l:max(16px,env(safe-area-inset-left));--r:max(16px,env(safe-area-inset-right));max-width:none;height:100vh;height:100dvh;min-height:0;display:grid;grid-template:auto minmax(0,1fr)/minmax(0,1fr) auto}

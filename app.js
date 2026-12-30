@@ -21,7 +21,7 @@ const ROOMS = [ // [room, items]
   ['Compliance', ['Smoke Detector/CO Detector: 1 per floor', 'Electric Panel', 'Heater/AC/Thermostat', 'Water Heater']]
 ];
 const CATS = ['Cosmetic', 'Compliance', 'Code'];
-const VERSION = 11; // Shown on the first screen. Keep it the same as the number in sw.js.
+const VERSION = 12; // Shown on the first screen. Keep it the same as the number in sw.js.
 const MAX_SIDE = 1600, QUALITY = 0.75; // Photo shrinking.
 
 // ---------- Small helpers ----------
@@ -33,7 +33,7 @@ const mb = b => b < 1e5 ? 'under 0.1 MB' : (b / 1e6).toFixed(1) + ' MB';
 const day = t => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 // ---------- Storage: everything stays in this browser on this phone ----------
-let db, R = null, all = [], url = {}, stream = null, msg = '', warned = '', undo = null, file = null, broken = '', building = false, listY = 0;
+let db, R = null, all = [], url = {}, stream = null, msg = '', warned = '', undo = null, file = null, broken = '', building = false, listY = 0, stuck = false, sharing = false;
 const ask = q => new Promise((y, n) => { q.onsuccess = () => y(q.result); q.onerror = () => n(q.error); });
 const finish = t => new Promise((y, n) => { t.oncomplete = y; t.onerror = t.onabort = () => n(t.error); });
 const openDb = () => { const q = indexedDB.open('conditions', 1); q.onupgradeneeded = () => { q.result.createObjectStore('reports', { keyPath: 'id' }); q.result.createObjectStore('photos').createIndex('r', 'r'); }; return ask(q); };
@@ -137,22 +137,22 @@ const V = {
     ${sec('Flagged for follow-up', fl, a => a.o.t)}${cats}${sec('Done without a photo', np, () => '')}${sec('Still to do', miss, () => '')}</main><footer><button class="y w" data-a="send">Share report</button></footer>`;
   },
   send() {
-    const A = flat(), miss = A.filter(a => !a.o.s).length, bad = A.filter(a => unfinished(a.o.t)), out = A.filter(a => a.o.s === 'ok' || a.o.s === 'flag'), own = out.filter(a => extras(a.r).includes(a.i));
+    const A = flat(), miss = A.filter(a => !a.o.s).length, bad = A.filter(a => unfinished(a.o.t)), out = A.filter(a => a.o.s === 'ok' || a.o.s === 'flag'), own = out.filter(a => extras(a.r).includes(a.i)), gone = sent(), many = file?.length > 1, nxt = file ? file.findIndex((f, k) => !gone.includes(k)) : -1;
     return head('Share report', 'Inspection ' + R.insp, 'review') + `<main>${warn()}
-    <p>${plural(out.length, 'item')} and ${plural(out.reduce((n, a) => n + a.o.p.length, 0), 'photo')} will go in the file.</p>
+    <p>${plural(out.length, 'item')} and ${plural(out.reduce((n, a) => n + a.o.p.length, 0), 'photo')} will be shared.</p>
     ${miss ? `<p class="warn">${plural(miss, 'item')} still to do. They will be left blank in AppFolio, without their notes or photos.</p>` : ''}
     ${own.length ? `<h2>Items you added</h2><p>${own.map(a => `<b>${esc(a.r)}: ${esc(a.i)}</b>${added(a.r) ? ' (new room)' : ''}`).join('<br>')}</p><p>Before you use the extension, add these to the inspection in AppFolio, with the rooms and items spelled exactly the same. It skips any it cannot find.</p>` : ''}
-    ${bad.length ? `<p class="warn">Finish the note on ${esc(bad[0].r)}: ${esc(bad[0].i)} first. It has a category with nothing after it.</p><button class="w" data-a="item" data-r="${esc(bad[0].r)}" data-i="${esc(bad[0].i)}">Open that item</button>` : file ? `<p>The file is ready (${mb(file.size)}). In the share menu, choose Drive, then a folder.</p>` : '<p>First, put the photos and notes into one file.</p>'}
-    <p id="msg" aria-live="polite">${esc(msg)}</p><progress id="bar" max="1" value="0" ${building ? '' : 'hidden'}></progress>
-    ${R.shared ? `<h2>After it is in Google Drive</h2><p>Open Drive and check that the upload finished. Then you can delete this report to free ${mb(size(R))}.</p><button class="w" data-a="askDelete" data-id="${R.id}">Delete from this phone</button>` : ''}</main>
-    <footer>${bad.length ? '' : file ? '<button class="y w" data-a="share">Share to Drive or AirDrop</button>' : building ? '' : '<button class="y w" data-a="build">Prepare file</button>'}</footer>`;
+    ${bad.length ? `<p class="warn">Finish the note on ${esc(bad[0].r)}: ${esc(bad[0].i)} first. It has a category with nothing after it.</p><button class="w" data-a="item" data-r="${esc(bad[0].r)}" data-i="${esc(bad[0].i)}">Open that item</button>` : file ? many ? `<p>The report is in <b>${file.length} files</b>, because iPhones cannot share one this big. Share them one at a time. In the share menu, choose Drive, then the same folder each time.</p>${file.map((f, k) => `<button class="li" data-a="share" data-n="${k}">${gone.includes(k) ? '✓ ' : ''}File ${k + 1} of ${file.length}, ${mb(f.size)}${gone.includes(k) ? ', shared' : ''}<small>${esc(f.rooms[0])}${f.rooms.length > 1 ? ' to ' + esc(f.rooms.at(-1)) : ''}</small></button>`).join('')}` : `<p>The file is ready (${mb(file[0].size)}). In the share menu, choose Drive, then a folder.</p>` : '<p>First, get the photos and notes ready to share.</p>'}
+    <progress id="bar" max="1" value="0" ${building ? '' : 'hidden'}></progress>
+    ${R.shared ? `<h2>After it is in Google Drive</h2><p>Open Drive and check that ${many ? `all ${file.length} files` : 'the upload'} finished${many ? ' uploading' : ''}. Then you can delete this report to free ${mb(size(R))}.</p><button class="w" data-a="askDelete" data-id="${R.id}">Delete from this phone</button>` : ''}</main>
+    <footer><p id="msg" aria-live="polite">${esc(msg)}</p>${stuck && file && cap > 5e6 ? '<button class="w" style="margin-bottom:8px" data-a="smaller">Make smaller files</button>' : ''}${bad.length ? '' : file ? nxt < 0 ? '' : `<button class="y w" data-a="share" data-n="${nxt}">${many ? `Share file ${nxt + 1} of ${file.length}` : 'Share to Drive or AirDrop'}</button>` : building ? '' : '<button class="y w" data-a="build">Prepare to share</button>'}</footer>`;
   }
 };
 let canLive = !!navigator.mediaDevices?.getUserMedia;
 const vid = document.createElement('video'); vid.playsInline = true; vid.muted = true; vid.setAttribute('playsinline', '');
 function render() {
   const s = R ? R.view.s : 'home';
-  $('#app').dataset.view = s; $('#app').innerHTML = V[s]();
+  $('#app').dataset.view = s; delete $('#app').dataset.typing; $('#app').innerHTML = V[s]();
   if (s === 'item') { $('#note').value = get(cur()).t; if (stream) { vid.srcObject = stream; $('#view').append(vid); vid.play().catch(() => {}); } }
 }
 const closeCam = () => { stream?.getTracks().forEach(t => t.stop()); stream = null; };
@@ -190,17 +190,20 @@ async function addPhoto(src, w, h, k) {
   url[p] = URL.createObjectURL(blob); undo = null; msg = 'Photo saved.'; if (R === rep) render();
 }
 
-// ---------- Report file, in the format the Chrome extension reads ----------
+// ---------- Report files, in the format the Chrome extension reads ----------
+// iPhones refuse to share one very large file, so a big report becomes several, each complete in itself.
+let cap = Number(localStorage.getItem('cap')) || 20e6;
+const sent = () => R.sent?.at === R.changed && R.sent.cap === cap ? R.sent.done : []; // Which files went out, if nothing changed since.
 const b64 = b => new Promise((y, n) => { const f = new FileReader(); f.onload = () => y(f.result.slice(f.result.indexOf(',') + 1)); f.onerror = () => n(f.error); f.readAsDataURL(new Blob([b])); });
 async function build() { // The report's name or address is left out on purpose: AppFolio already has it.
-  const rows = [], out = [JSON.stringify({ format: 'condition-report', version: 1, inspection: R.insp, made: new Date().toISOString() }).slice(0, -1) + ',"items":['], here = new Set(live().map(r => r[0]));
+  const rows = [], parts = [], top = JSON.stringify({ format: 'condition-report', version: 1, inspection: R.insp, made: new Date().toISOString() }).slice(0, -1) + ',"items":[', here = new Set(live().map(r => r[0]));
   for (const r of rooms()) for (const i of itemsOf(r)) {
     const o = here.has(r[0]) ? get(key(r[0], i)) : { s: 'na', t: '', p: [] };
     rows.push({ r: r[0], i, o: o.s === 'ok' || o.s === 'flag' ? o : { s: o.s, t: '', p: [] } });
   }
   const total = rows.reduce((a, x) => a + x.o.p.length, 0); let n = 0;
-  for (const [k, x] of rows.entries()) {
-    out.push((k ? ',' : '') + JSON.stringify({ room: x.r, item: x.i, status: x.o.s, note: x.o.t.trim() }).slice(0, -1) + ',"photos":[');
+  for (const x of rows) { // An item is never divided between files.
+    const out = [JSON.stringify({ room: x.r, item: x.i, status: x.o.s, note: x.o.t.trim() }).slice(0, -1) + ',"photos":['];
     for (const [j, p] of x.o.p.entries()) {
       const rec = await ask(db.transaction('photos').objectStore('photos').get(p));
       if (!rec) throw new Error(`A photo of ${x.r}: ${x.i} is missing from this phone. Open that item, remove the blank photo and take it again.`);
@@ -208,12 +211,18 @@ async function build() { // The report's name or address is left out on purpose:
       const bar = $('#bar'); if (bar) bar.value = ++n / total;
     }
     out.push(']}');
+    const one = new Blob(out); let to = parts.at(-1);
+    if (!to || to.size + one.size > cap) parts.push(to = { size: 0, bits: [], rooms: new Set() });
+    to.bits.push(to.bits.length ? ',' : top, one); to.size += one.size; to.rooms.add(x.r);
   }
-  out.push(']}');
-  const d = new Date(), z = v => String(v).padStart(2, '0');
-  return new File(out, `condition-report-${R.insp}-${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}.json`, { type: 'application/json' });
+  const d = new Date(), z = v => String(v).padStart(2, '0'), N = parts.length;
+  return parts.map((p, k) => Object.assign(new File([...p.bits, ']}'], `condition-report-${R.insp}-${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}${N > 1 ? `-part-${z(k + 1)}-of-${z(N)}` : ''}.json`, { type: 'application/json' }), { rooms: [...p.rooms] }));
 }
-const shared = () => { R.shared = Date.now(); keep(); msg = 'Shared. Check Google Drive before deleting anything here.'; render(); };
+function shared(k) { // The report counts as shared only when every file has gone.
+  const done = [...new Set([...sent(), k])], all = done.length === file.length;
+  R.sent = { at: R.changed, cap, done }; if (all) R.shared = Date.now();
+  keep(); msg = all ? 'Shared. Check Google Drive before deleting anything here.' : `File ${k + 1} shared. ${plural(file.length - done.length, 'file')} left.`; render();
+}
 
 // ---------- Buttons ----------
 const dialog = h => { $('#dlg').innerHTML = h; $('#dlg').showModal(); };
@@ -239,7 +248,7 @@ const A = {
     navigator.storage?.persist?.().catch(() => {});
   },
   setup: () => go({ s: 'setup' }), editInsp: () => { go({ s: 'setup' }); $('#insp').focus(); $('#insp').select(); }, rooms: () => { const y = /grid|item/.test(R.view.s) ? listY : 0; msg = ''; undo = null; go({ s: 'rooms' }); scrollTo(0, y); }, // Back to the same place in the list.
-  review: () => go({ s: 'review' }), send: () => { msg = ''; go({ s: 'send' }); },
+  review: () => go({ s: 'review' }), send: () => { msg = ''; stuck = false; go({ s: 'send' }); },
   grid: d => { if (R.view.s === 'rooms') listY = scrollY; msg = ''; go({ s: 'grid', r: d.r }); }, togrid: () => { msg = ''; undo = null; go({ s: 'grid', r: R.view.r }); },
   item: d => { msg = ''; undo = null; go({ s: 'item', r: d.r, i: d.i }); },
   start: () => { const r = room(R.view.r); msg = ''; go({ s: 'item', r: r[0], i: itemsOf(r).find(i => !get(key(r[0], i)).s) }); },
@@ -298,18 +307,23 @@ const A = {
   },
   close: () => $('#dlg').close(),
   async build() {
-    const rep = R; building = true; msg = 'Preparing the file. Keep the app open.'; render();
-    try { const f = await build(); if (R === rep) { file = f; msg = ''; } } catch (e) { msg = e.message || 'The file could not be made. Try again.'; }
+    const rep = R; building = true; msg = 'Getting the photos ready. Keep the app open.'; render();
+    try { const f = await build(); if (R === rep) { file = f; msg = ''; } } catch (e) { msg = e.message || 'The report could not be prepared. Try again.'; }
     building = false; if (R === rep && R.view.s === 'send') render();
   },
-  async share() { // Sharing must start straight from a tap, so the file is prepared beforehand.
-    if (navigator.canShare?.({ files: [file] })) {
-      try { await navigator.share({ files: [file] }); shared(); } catch (e) { say(e.name === 'AbortError' ? 'Not shared. The file is still ready.' : 'Sharing did not work. Try again.'); }
-    } else { const a = document.createElement('a'), u = URL.createObjectURL(file); a.href = u; a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 60000); shared(); }
+  smaller() { cap = Math.max(5e6, cap / 2); localStorage.setItem('cap', cap); stuck = false; file = null; return A.build(); },
+  async share(d) { // Sharing must start straight from a tap, so the files are prepared beforehand.
+    const k = Number(d.n), rep = R, f = file[k], fail = t => { if (R !== rep) return; stuck = true; msg = t; render(); };
+    if (sharing) return fail('The share menu is still busy. If you cannot see it, close the app completely and open it again.');
+    if (!navigator.canShare?.({ files: [f] })) return fail('This phone will not share that file.');
+    sharing = true;
+    try { await navigator.share({ files: [f] }); stuck = false; if (R === rep && file?.[k] === f) shared(k); }
+    catch (e) { fail(e.name === 'AbortError' ? 'Not shared. If the share menu did not open, tap Make smaller files.' : `Sharing did not work (${e.name}). Try again, or tap Make smaller files.`); }
+    finally { sharing = false; }
   },
   async askDelete(d) {
     const r = await ask(db.transaction('reports').objectStore('reports').get(d.id)), safe = r.shared && r.changed <= r.shared;
-    dialog(`<h1 id="dh">Delete ${esc(r.name || 'inspection ' + r.insp)}?</h1><p style="margin-top:10px">${safe ? 'You shared this report on ' + esc(day(r.shared)) + '. Make sure the file finished uploading to Google Drive.' : r.shared ? '<b>You changed this report after sharing it.</b> Those changes are only on this phone.' : '<b>You have not shared this report.</b> This phone has the only copy.'}</p><p>This removes ${plural(Object.keys(r.ph).length, 'photo')} and all notes from this phone. It cannot be undone.</p><div class="row"><button data-a="close">Keep it</button><button class="fl" data-a="remove" data-id="${r.id}">Delete</button></div>`);
+    dialog(`<h1 id="dh">Delete ${esc(r.name || 'inspection ' + r.insp)}?</h1><p style="margin-top:10px">${safe ? 'You shared this report on ' + esc(day(r.shared)) + '. Make sure everything finished uploading to Google Drive.' : r.shared ? '<b>You changed this report after sharing it.</b> Those changes are only on this phone.' : '<b>You have not shared this report.</b> This phone has the only copy.'}</p><p>This removes ${plural(Object.keys(r.ph).length, 'photo')} and all notes from this phone. It cannot be undone.</p><div class="row"><button data-a="close">Keep it</button><button class="fl" data-a="remove" data-id="${r.id}">Delete</button></div>`);
   },
   async remove(d) {
     const t = db.transaction(['reports', 'photos'], 'readwrite'), s = t.objectStore('photos'), q = s.index('r').getAllKeys(d.id);
@@ -335,6 +349,17 @@ document.addEventListener('change', async e => {
     clearTimeout(slow); URL.revokeObjectURL(u);
   }
 });
+// While a note is being typed, it sits at the top of the screen, clear of the phone's keyboard.
+function lift() {
+  const n = $('#note'); if (!n || document.activeElement !== n || !matchMedia('(pointer:coarse)').matches) return;
+  $('#app').dataset.typing = '';
+  const main = $('main'), side = getComputedStyle(main).overflowY === 'auto', t = !side && $('.cat') || $('label[for=note]');
+  const by = t.getBoundingClientRect().top - (window.visualViewport?.offsetTop || 0) - parseFloat(getComputedStyle(t).scrollMarginTop);
+  if (Math.abs(by) > 2) side ? main.scrollTop += by : scrollBy(0, by);
+}
+document.addEventListener('focusin', e => { if (e.target.id === 'note') [0, 350, 700].forEach(ms => setTimeout(lift, ms)); }); // The keyboard takes a moment to slide in.
+document.addEventListener('focusout', e => { if (e.target.id === 'note') setTimeout(() => { if (document.activeElement?.id !== 'note') delete $('#app').dataset.typing; }, 300); }); // Later, so a tap on a button still lands.
+window.visualViewport?.addEventListener('resize', lift);
 addEventListener('pagehide', closeCam);
 // Sideways, the camera cutout is only on one side, so the other side is free to use.
 const turned = () => { document.documentElement.dataset.cutout = ({ 90: 'left', '-90': 'right', 270: 'right' })[window.orientation ?? screen.orientation?.angle] || ''; };

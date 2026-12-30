@@ -21,7 +21,7 @@ const ROOMS = [ // [room, items]
   ['Compliance', ['Smoke Detector/CO Detector: 1 per floor', 'Electric Panel', 'Heater/AC/Thermostat', 'Water Heater']]
 ];
 const CATS = ['Cosmetic', 'Compliance', 'Code'];
-const VERSION = 9; // Shown on the first screen. Keep it the same as the number in sw.js.
+const VERSION = 10; // Shown on the first screen. Keep it the same as the number in sw.js.
 const MAX_SIDE = 1600, QUALITY = 0.75; // Photo shrinking.
 
 // ---------- Small helpers ----------
@@ -84,7 +84,8 @@ const rev = '<button data-a="review">Review</button>';
 const up = `<button data-a="rooms" aria-label="All rooms" style="width:46px;padding:0">${ic.up}</button>`;
 const V = {
   home() {
-    return head('Condition reports', all.length ? plural(all.length, 'report') + ' on this phone, ' + mb(all.reduce((a, r) => a + size(r), 0)) : 'Nothing on this phone yet') + `<main>${warn()}
+    const old = all.filter(r => r.shared && r.changed <= r.shared); // Shared, with nothing changed since.
+    return head('Condition reports', all.length ? plural(all.length, 'report') + ' on this phone, ' + mb(all.reduce((a, r) => a + size(r), 0)) : 'Nothing on this phone yet') + `<main>${warn()}${old.length ? `<p id="tidy"><b>${plural(old.length, 'shared report')} still on this phone, using ${mb(old.reduce((a, r) => a + size(r), 0))}.</b> Check that the upload finished in Google Drive, then delete what you no longer need here.</p>` : ''}
     ${all.map(r => `<div class="card"><b>${esc(r.name || 'Inspection ' + r.insp)}</b><p class="mut">Inspection ${esc(r.insp)}, ${plural(Object.keys(r.ph).length, 'photo')}, ${mb(size(r))}<br>${r.shared ? (r.changed > r.shared ? 'Changed since you last shared it' : 'Shared ' + esc(day(r.shared))) : 'Not shared yet'}</p>
     <div class="row"><button data-a="open" data-id="${r.id}">Open</button><button data-a="askDelete" data-id="${r.id}">Delete</button></div></div>`).join('') || '<p>Start a report before you walk the home. It saves on this phone as you go, even without a signal.</p>'}
     <p class="mut" style="margin-top:20px">Version ${VERSION}</p></main><footer><button class="y w" data-a="create">New report</button></footer>`;

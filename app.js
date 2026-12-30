@@ -21,7 +21,7 @@ const ROOMS = [ // [room, items]
   ['Compliance', ['Smoke Detector/CO Detector: 1 per floor', 'Electric Panel', 'Heater/AC/Thermostat', 'Water Heater']]
 ];
 const CATS = ['Cosmetic', 'Compliance', 'Code'];
-const VERSION = 6; // Shown on the first screen. Keep it the same as the number in sw.js.
+const VERSION = 7; // Shown on the first screen. Keep it the same as the number in sw.js.
 const MAX_SIDE = 1600, QUALITY = 0.75; // Photo shrinking.
 
 // ---------- Small helpers ----------
@@ -116,8 +116,8 @@ const V = {
   },
   item() {
     const { r, i } = R.view, L = itemsOf(room(r)), k = L.indexOf(i), o = get(key(r, i)), last = o.p.filter(p => url[p]).pop();
-    return head(i, r + ', ' + (k + 1) + ' of ' + L.length, 'togrid', up) + `<main><div class="view" id="view">${!stream && last ? `<img src="${url[last]}" alt="Latest photo of ${esc(i)}">` : !stream ? `<span>${ic.cam}<br>No photos of ${esc(i)} yet</span>` : ''}</div>
-    <div class="shoot">${stream ? `<button class="y snap" data-a="snap">${ic.cam}Take photo</button><button data-a="unlive">Close camera</button>` : `<label class="btn y">${ic.cam}Take photo<input id="file" type="file" accept="image/*" capture="environment"><span></span></label>${canLive ? '<button data-a="live">Live camera</button>' : ''}`}</div>
+    return head(i, r + ', ' + (k + 1) + ' of ' + L.length, 'togrid', up) + `<div class="view" id="view">${!stream && last ? `<img src="${url[last]}" alt="Latest photo of ${esc(i)}">` : !stream ? `<span>${ic.cam}<br>No photos of ${esc(i)} yet</span>` : ''}</div>
+    <main><div class="shoot">${stream ? `<button class="y snap" data-a="snap">${ic.cam}Take photo</button><button data-a="unlive">Close camera</button>` : `<label class="btn y">${ic.cam}Take photo<input id="file" type="file" accept="image/*" capture="environment"><span></span></label>${canLive ? '<button data-a="live">Live camera</button>' : ''}`}</div>
     ${o.p.length ? `<div class="th">${o.p.map((p, n) => `<div><img src="${url[p] || ''}" alt="Photo ${n + 1}"><button data-a="del" data-p="${p}" aria-label="Remove photo ${n + 1}">×</button></div>`).join('')}${L.length > 1 ? '<button class="more" data-a="also">Use for more items</button>' : ''}</div>` : ''}
     ${R.type === 'pre' ? `<div class="cat" role="group" aria-label="Start a note with">${CATS.map(c => `<button data-a="cat" data-c="${c}">${c}</button>`).join('')}</div>` : ''}
     <label for="note" class="mut">Note for ${esc(i)}</label><div class="note"><textarea id="note" rows="3" placeholder="Type, or tap the microphone on your keyboard"></textarea></div>
@@ -147,7 +147,7 @@ let canLive = !!navigator.mediaDevices?.getUserMedia;
 const vid = document.createElement('video'); vid.playsInline = true; vid.muted = true; vid.setAttribute('playsinline', '');
 function render() {
   const s = R ? R.view.s : 'home';
-  $('#app').innerHTML = V[s]();
+  $('#app').dataset.view = s; $('#app').innerHTML = V[s]();
   if (s === 'item') { $('#note').value = get(cur()).t; if (stream) { vid.srcObject = stream; $('#view').append(vid); vid.play().catch(() => {}); } }
 }
 const closeCam = () => { stream?.getTracks().forEach(t => t.stop()); stream = null; };

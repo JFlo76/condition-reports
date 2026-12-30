@@ -4,36 +4,36 @@
 const BED = ['Doors', 'Smoke/CO Detectors', 'Lights', 'Windows', 'Walls', 'Floors', 'Outlets', 'Closets', 'Heater'];
 const BATH = ['Doors', 'Lights', 'Fan', 'Windows', 'Walls', 'Floors', 'Vanity/Mirror', 'Sink', 'Drawers', 'Toilet', 'Shower/Tub', 'Outlets', 'Heater'];
 const HALL = ['Smoke/CO detector', 'Lights', 'Windows', 'Walls', 'Floors', 'Outlets', 'Closet'];
-const ROOMS = [ // [room, items, setup count it depends on, which one it is]
+const ROOMS = [ // [room, items]
   ['Door Codes/Lockbox', ['Doorcode/Lockbox']],
   ['Entryway', ['Front Door', 'Doorbell', 'Lights', 'Walls', 'Floors', 'Outlets', 'Closet']],
   ['Living Room', ['Doors', 'Smoke/CO Detector', 'Lights', 'Windows', 'Walls', 'Floors', 'Outlets', 'Heater']],
   ['Kitchen', ['Doors', 'Lights', 'Windows', 'Walls', 'Floors', 'Refrigerator', 'Sink', 'Garbage disposal', 'Oven/Stove', 'Dishwasher', 'Microwave', 'Fan', 'Cabinets', 'Countertops', 'Outlets', 'Heater']],
-  ['Dining Room', ['Doors', 'Smoke/CO Detectors', 'Lights', 'Windows', 'Walls', 'Floors', 'Outlets'], 'dining', 1],
-  ['Hallway 1', HALL, 'halls', 1],
-  ...[1, 2, 3, 4, 5].map(n => ['Bedroom ' + n, BED, 'beds', n]),
-  ['Stairs', ['1-2', '2-3', '3-4'], 'stairs', 1],
-  ['Hallway 2', HALL, 'halls', 2],
-  ...[1, 2, 3, 4].map(n => ['Bathroom ' + n, BATH, 'baths', n]),
+  ['Dining Room', ['Doors', 'Smoke/CO Detectors', 'Lights', 'Windows', 'Walls', 'Floors', 'Outlets']],
+  ['Hallway 1', HALL],
+  ...[1, 2, 3, 4, 5].map(n => ['Bedroom ' + n, BED]),
+  ['Stairs', ['1-2', '2-3', '3-4']],
+  ['Hallway 2', HALL],
+  ...[1, 2, 3, 4].map(n => ['Bathroom ' + n, BATH]),
   ['Exterior', ['Front Yard', 'Front Door', 'Back Door', 'Back Yard', 'Lights', 'Patio/Porch/Deck', 'Outlets']],
   ['Cleaning', ['Kitchen', 'Living Room', 'Bathrooms', 'Bedrooms']],
   ['Items', ['Personal Items Left Behind']],
   ['Compliance', ['Smoke Detector/CO Detector: 1 per floor', 'Electric Panel', 'Heater/AC/Thermostat', 'Water Heater']]
 ];
-const COUNTS = [['beds', 'Bedrooms', 0, 5], ['baths', 'Bathrooms', 0, 4], ['halls', 'Hallways', 0, 2], ['stairs', 'Flights of stairs', 0, 3], ['dining', 'Dining rooms', 0, 1]];
 const CATS = ['Cosmetic', 'Compliance', 'Code'];
+const VERSION = 6; // Shown on the first screen. Keep it the same as the number in sw.js.
 const MAX_SIDE = 1600, QUALITY = 0.75; // Photo shrinking.
 
 // ---------- Small helpers ----------
 const $ = s => document.querySelector(s), esc = t => String(t).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 const I = d => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
-const ic = { back: I('<path d="M15 5l-7 7 7 7"/>'), cam: I('<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>'), ok: I('<path d="M5 12l5 5 9-10"/>'), flag: I('<path d="M6 21V4h12l-3 4 3 4H6"/>') };
+const ic = { up: I('<path d="M12 20V5M5 12l7-7 7 7"/>'), back: I('<path d="M15 5l-7 7 7 7"/>'), cam: I('<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>'), ok: I('<path d="M5 12l5 5 9-10"/>'), flag: I('<path d="M6 21V4h12l-3 4 3 4H6"/>') };
 const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
 const mb = b => b < 1e5 ? 'under 0.1 MB' : (b / 1e6).toFixed(1) + ' MB';
 const day = t => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 // ---------- Storage: everything stays in this browser on this phone ----------
-let db, R = null, all = [], url = {}, stream = null, msg = '', warned = '', undo = null, file = null, broken = '', building = false;
+let db, R = null, all = [], url = {}, stream = null, msg = '', warned = '', undo = null, file = null, broken = '', building = false, listY = 0;
 const ask = q => new Promise((y, n) => { q.onsuccess = () => y(q.result); q.onerror = () => n(q.error); });
 const finish = t => new Promise((y, n) => { t.oncomplete = y; t.onerror = t.onabort = () => n(t.error); });
 const openDb = () => { const q = indexedDB.open('conditions', 1); q.onupgradeneeded = () => { q.result.createObjectStore('reports', { keyPath: 'id' }); q.result.createObjectStore('photos').createIndex('r', 'r'); }; return ask(q); };
@@ -50,6 +50,13 @@ async function openReport(id) {
   R = await ask(db.transaction('reports').objectStore('reports').get(id));
   Object.values(url).forEach(u => URL.revokeObjectURL(u)); url = {}; file = null; undo = null; msg = '';
   if (!R) return;
+  if (R.n) { // Made before version 6, when setup asked how many rooms there were.
+    const n = R.n, out = { 'Dining Room': n.dining < 1, 'Hallway 1': n.halls < 1, 'Hallway 2': n.halls < 2, Stairs: n.stairs < 1 };
+    for (let k = 1; k <= 5; k++) { out['Bedroom ' + k] = n.beds < k; if (k < 5) out['Bathroom ' + k] = n.baths < k; }
+    for (const r in out) if (out[r]) R.skip[r] = true;
+    if (n.stairs) ['1-2', '2-3', '3-4'].slice(n.stairs).forEach(i => { edit(key('Stairs', i)).s = 'na'; });
+    delete R.n;
+  }
   const used = new Set(Object.values(R.items).flatMap(i => i.p)), t = db.transaction('photos', 'readwrite'), s = t.objectStore('photos');
   for (const p of Object.keys(R.ph)) {
     if (!used.has(p)) { s.delete(p); delete R.ph[p]; continue; } // Removed earlier, past undo.
@@ -60,9 +67,8 @@ async function openReport(id) {
 
 // ---------- Report logic ----------
 const room = n => ROOMS.find(r => r[0] === n), key = (r, i) => r + '|' + i;
-const itemsOf = r => r[0] === 'Stairs' ? r[1].slice(0, R.n.stairs) : r[1];
-const active = () => ROOMS.filter(r => !r[2] || R.n[r[2]] >= r[3]);
-const live = () => active().filter(r => !R.skip[r[0]]);
+const itemsOf = r => r[1];
+const live = () => ROOMS.filter(r => !R.skip[r[0]]);
 const get = k => R.items[k] || { s: '', t: '', p: [] }, edit = k => R.items[k] || (R.items[k] = { s: '', t: '', p: [] });
 const done = r => itemsOf(r).filter(i => get(key(r[0], i)).s).length;
 const cur = () => R?.view.s === 'item' ? key(R.view.r, R.view.i) : null;
@@ -75,40 +81,42 @@ const say = t => { msg = t; const m = $('#msg'); if (m) m.textContent = t; };
 const warn = () => broken ? `<p id="broken" class="warn" role="alert">${esc(broken)}</p>` : '';
 const head = (t, sub, back, right = '') => `<header>${back ? `<button data-a="${back}" aria-label="Back" style="width:46px;padding:0">${ic.back}</button>` : ''}<div><h1>${esc(t)}</h1><small>${esc(sub)}</small></div>${right}</header>`;
 const rev = '<button data-a="review">Review</button>';
+const up = `<button data-a="rooms" aria-label="All rooms" style="width:46px;padding:0">${ic.up}</button>`;
 const V = {
   home() {
     return head('Condition reports', all.length ? plural(all.length, 'report') + ' on this phone, ' + mb(all.reduce((a, r) => a + size(r), 0)) : 'Nothing on this phone yet') + `<main>${warn()}
     ${all.map(r => `<div class="card"><b>${esc(r.name || 'Inspection ' + r.insp)}</b><p class="mut">Inspection ${esc(r.insp)}, ${plural(Object.keys(r.ph).length, 'photo')}, ${mb(size(r))}<br>${r.shared ? (r.changed > r.shared ? 'Changed since you last shared it' : 'Shared ' + esc(day(r.shared))) : 'Not shared yet'}</p>
     <div class="row"><button data-a="open" data-id="${r.id}">Open</button><button data-a="askDelete" data-id="${r.id}">Delete</button></div></div>`).join('') || '<p>Start a report before you walk the home. It saves on this phone as you go, even without a signal.</p>'}
-    </main><footer><button class="y w" data-a="create">New report</button></footer>`;
+    <p class="mut" style="margin-top:20px">Version ${VERSION}</p></main><footer><button class="y w" data-a="create">New report</button></footer>`;
   },
   setup() {
-    const k = live().reduce((a, r) => a + itemsOf(r).length, 0);
-    return head(R.started ? 'Report details' : 'New report', 'Saved on this phone', 'home') + `<main>${warn()}
+    return head(R.started ? 'Report details' : 'New report', 'Saved on this phone', R.started ? 'begin' : 'home') + `<main>${warn()}
     <label for="insp">AppFolio inspection number or link</label><input type="text" id="insp" autocomplete="off" autocapitalize="off" value="${esc(R.insp)}" placeholder="477" aria-describedby="err">
     <label for="name">Name (optional)</label><input type="text" id="name" autocomplete="off" value="${esc(R.name)}" placeholder="Address or nickname">
-    <label for="type">Report type</label><select id="type" style="margin:6px 0 14px"><option value="pre">Pre-Listing Condition Report</option><option value="other" ${R.type === 'other' ? 'selected' : ''}>Other report (no category buttons)</option></select>
-    ${COUNTS.map(c => `<div class="set"><span>${c[1]}</span><div class="step"><button data-a="dec" data-k="${c[0]}" aria-label="Fewer: ${c[1]}">−</button><b aria-live="polite">${R.n[c[0]]}</b><button data-a="inc" data-k="${c[0]}" aria-label="More: ${c[1]}">+</button></div></div>`).join('')}
-    <p style="margin-top:16px"><b>${k} items</b> to check, instead of 169 on the full form.</p></main>
+    <label for="type">Report type</label><select id="type" style="margin:6px 0 14px"><option value="pre">Pre-Listing Condition Report</option><option value="other" ${R.type === 'other' ? 'selected' : ''}>Move-In Condition Report</option></select>
+    <p style="margin-top:16px">The report starts with every room and item on the form. To remove a room this home does not have, open it and tap <b>Not in the home</b>.</p></main>
     <footer><p id="err" role="alert" style="margin:0 0 6px"></p><button class="y w" data-a="begin">${R.started ? 'Continue walkthrough' : 'Start walkthrough'}</button></footer>`;
   },
   rooms() {
-    return head(R.name || 'Inspection ' + R.insp, plural(live().reduce((a, r) => a + itemsOf(r).length - done(r), 0), 'item') + ' left', 'home', rev) + `<main style="padding-top:4px">${warn()}${active().map(r => {
+    const row = r => {
       const n = itemsOf(r).length, d = done(r), f = itemsOf(r).filter(i => get(key(r[0], i)).s === 'flag').length, x = R.skip[r[0]];
       return `<button class="room" data-a="grid" data-r="${esc(r[0])}"><span style="flex:1">${esc(r[0])}<span class="bar" style="display:block"><i style="width:${x ? 0 : d / n * 100}%"></i></span></span><small style="width:108px;text-align:right">${x ? 'Not in home' : d + ' of ' + n + (f ? ', ' + f + ' flagged' : '')}</small></button>`;
-    }).join('')}<button class="w" style="margin-top:16px" data-a="setup">Report details</button></main>`;
+    };
+    const full = r => done(r) === itemsOf(r).length, todo = live().filter(r => !full(r)), fin = live().filter(full), gone = ROOMS.filter(r => R.skip[r[0]]);
+    const sec = (h, l) => l.length ? `<h2>${h} (${l.length})</h2>` + l.map(row).join('') : '';
+    return head(R.name || 'Inspection ' + R.insp, plural(live().reduce((a, r) => a + itemsOf(r).length - done(r), 0), 'item') + ' left', 'home', rev).replace('<header>', '<header class="one">') + `<main style="padding-top:4px">${warn()}<button class="room" data-a="editInsp"><span class="cut" style="flex:1">Inspection ${esc(R.insp)}</span><small>Change</small></button>${todo.map(row).join('') || '<p style="margin-top:14px"><b>Every room is done.</b> Tap Review to check the report.</p>'}${sec('Completed', fin)}${sec('Not in the home', gone)}<button class="w" style="margin-top:16px" data-a="setup">Report details</button></main>`;
   },
   grid() {
-    const r = room(R.view.r), x = R.skip[r[0]], n = itemsOf(r).length, d = done(r), nx = nextRoom(r[0]);
-    return head(r[0], x ? 'Not in this home' : d + ' of ' + n + ' done', 'rooms', rev) + `<main>${warn()}<p id="msg" aria-live="polite">${esc(msg)}</p>${x ? '<p>This room is skipped.</p>' : `<div class="grid">${itemsOf(r).map(i => {
+    const r = room(R.view.r), x = R.skip[r[0]], n = itemsOf(r).length, d = done(r), nx = nextRoom(r[0]), used = itemsOf(r).some(i => { const o = get(key(r[0], i)); return o.s || o.t || o.p.length; });
+    return head(r[0], x ? 'Not in this home' : d + ' of ' + n + ' done', 'rooms', up) + `<main>${warn()}<p id="msg" aria-live="polite">${esc(msg)}</p>${x ? '<p>This room is skipped.</p>' : `${used ? '' : '<button class="w" style="margin-bottom:14px" data-a="skip">Not in the home</button>'}<div class="grid">${itemsOf(r).map(i => {
       const o = get(key(r[0], i)), p = o.p.find(q => url[q]);
       return `<button class="tile ${o.s ? 'is' + o.s : ''}" data-a="item" data-r="${esc(r[0])}" data-i="${esc(i)}">${p ? `<img src="${url[p]}" alt="">` : ''}<span>${esc(i)}<em>${({ ok: 'OK', flag: 'Flagged', na: 'Not in home' })[o.s] || 'To do'}${o.p.length ? ', ' + plural(o.p.length, 'photo') : ''}${o.t.trim() ? ', note' : ''}</em></span></button>`;
-    }).join('')}</div>`}<button class="w" style="margin-top:16px" data-a="skip">${x ? 'Add this room back' : 'This room is not in the home'}</button></main>
+    }).join('')}</div>`}${x || used ? `<button class="w" style="margin-top:16px" data-a="skip">${x ? 'Add this room back' : 'Not in the home'}</button>` : ''}</main>
     <footer>${!x && d < n ? `<button class="y w" data-a="start">${ic.cam}${d ? 'Continue room' : 'Start room'}</button>` : nx ? `<button class="y w" data-a="grid" data-r="${esc(nx)}">Next: ${esc(nx)}</button>` : '<button class="y w" data-a="review">Review report</button>'}</footer>`;
   },
   item() {
     const { r, i } = R.view, L = itemsOf(room(r)), k = L.indexOf(i), o = get(key(r, i)), last = o.p.filter(p => url[p]).pop();
-    return head(i, r + ', ' + (k + 1) + ' of ' + L.length, 'togrid', rev) + `<main><div class="view" id="view">${!stream && last ? `<img src="${url[last]}" alt="Latest photo of ${esc(i)}">` : !stream ? `<span>${ic.cam}<br>No photos of ${esc(i)} yet</span>` : ''}</div>
+    return head(i, r + ', ' + (k + 1) + ' of ' + L.length, 'togrid', up) + `<main><div class="view" id="view">${!stream && last ? `<img src="${url[last]}" alt="Latest photo of ${esc(i)}">` : !stream ? `<span>${ic.cam}<br>No photos of ${esc(i)} yet</span>` : ''}</div>
     <div class="shoot">${stream ? `<button class="y snap" data-a="snap">${ic.cam}Take photo</button><button data-a="unlive">Close camera</button>` : `<label class="btn y">${ic.cam}Take photo<input id="file" type="file" accept="image/*" capture="environment"><span></span></label>${canLive ? '<button data-a="live">Live camera</button>' : ''}`}</div>
     ${o.p.length ? `<div class="th">${o.p.map((p, n) => `<div><img src="${url[p] || ''}" alt="Photo ${n + 1}"><button data-a="del" data-p="${p}" aria-label="Remove photo ${n + 1}">×</button></div>`).join('')}${L.length > 1 ? '<button class="more" data-a="also">Use for more items</button>' : ''}</div>` : ''}
     ${R.type === 'pre' ? `<div class="cat" role="group" aria-label="Start a note with">${CATS.map(c => `<button data-a="cat" data-c="${c}">${c}</button>`).join('')}</div>` : ''}
@@ -203,12 +211,11 @@ async function build() { // The report's name or address is left out on purpose:
 const shared = () => { R.shared = Date.now(); keep(); msg = 'Shared. Check Google Drive before deleting anything here.'; render(); };
 
 // ---------- Buttons ----------
-const step = (k, d) => { const c = COUNTS.find(c => c[0] === k); R.n[k] = Math.max(c[2], Math.min(c[3], R.n[k] + d)); changed(); render(); $(`[data-a=${d > 0 ? 'inc' : 'dec'}][data-k=${k}]`).focus(); };
 const dialog = h => { $('#dlg').innerHTML = h; $('#dlg').showModal(); };
 const A = {
   home,
   open: async d => { await openReport(d.id); render(); scrollTo(0, 0); },
-  create() { Object.values(url).forEach(u => URL.revokeObjectURL(u)); url = {}; file = null; msg = ''; R = { id: 'r' + Date.now(), insp: '', name: '', type: 'pre', n: { beds: 3, baths: 2, halls: 1, stairs: 1, dining: 1 }, skip: {}, items: {}, ph: {}, view: { s: 'setup' }, made: Date.now(), changed: Date.now(), shared: 0, started: false }; render(); scrollTo(0, 0); },
+  create() { Object.values(url).forEach(u => URL.revokeObjectURL(u)); url = {}; file = null; msg = ''; R = { id: 'r' + Date.now(), insp: '', name: '', type: 'pre', skip: {}, items: {}, ph: {}, view: { s: 'setup' }, made: Date.now(), changed: Date.now(), shared: 0, started: false }; render(); scrollTo(0, 0); },
   async begin() {
     const v = $('#insp').value.trim(), m = v.match(/^\d+$/) || v.match(/\/inspections\/(\d+)/), no = m && (m[1] || m[0]);
     if (!no) { $('#err').textContent = 'Enter the inspection number, such as 477, or paste its AppFolio link.'; $('#insp').focus(); return; }
@@ -217,12 +224,13 @@ const A = {
     R.insp = no; R.name = $('#name').value.trim(); R.started = true; localStorage.setItem('open', R.id); changed(); go({ s: 'rooms' });
     navigator.storage?.persist?.().catch(() => {});
   },
-  setup: () => go({ s: 'setup' }), rooms: () => go({ s: 'rooms' }), review: () => go({ s: 'review' }), send: () => { msg = ''; go({ s: 'send' }); },
-  grid: d => { msg = ''; go({ s: 'grid', r: d.r }); }, togrid: () => { msg = ''; undo = null; go({ s: 'grid', r: R.view.r }); },
+  setup: () => go({ s: 'setup' }), editInsp: () => { go({ s: 'setup' }); $('#insp').focus(); $('#insp').select(); }, rooms: () => { const y = /grid|item/.test(R.view.s) ? listY : 0; msg = ''; undo = null; go({ s: 'rooms' }); scrollTo(0, y); }, // Back to the same place in the list.
+  review: () => go({ s: 'review' }), send: () => { msg = ''; go({ s: 'send' }); },
+  grid: d => { if (R.view.s === 'rooms') listY = scrollY; msg = ''; go({ s: 'grid', r: d.r }); }, togrid: () => { msg = ''; undo = null; go({ s: 'grid', r: R.view.r }); },
   item: d => { msg = ''; undo = null; go({ s: 'item', r: d.r, i: d.i }); },
   start: () => { const r = room(R.view.r); msg = ''; go({ s: 'item', r: r[0], i: itemsOf(r).find(i => !get(key(r[0], i)).s) }); },
-  skip: () => { const r = R.view.r; R.skip[r] = !R.skip[r]; msg = ''; changed(); R.skip[r] ? go({ s: 'rooms' }) : render(); },
-  inc: d => step(d.k, 1), dec: d => step(d.k, -1), ok: () => mark('ok'), flag: () => mark('flag'), na: () => mark('na'),
+  skip: () => { const r = R.view.r; R.skip[r] = !R.skip[r]; msg = ''; changed(); if (!R.skip[r]) return render(); A.rooms(); },
+  ok: () => mark('ok'), flag: () => mark('flag'), na: () => mark('na'),
   next: () => { msg = ''; forward(true); },
   prev: () => { const { r, i } = R.view, L = itemsOf(room(r)); msg = ''; undo = null; go({ s: 'item', r, i: L[L.indexOf(i) - 1] }); },
   async live() {

@@ -13,8 +13,6 @@ button,.btn{font:inherit;font-weight:500;color:inherit;background:var(--pl);bord
 button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible+span{outline:3px solid #2b6cff;outline-offset:2px}
 .y{background:var(--y);color:#111}.ok{background:var(--okb);color:var(--ok)}.fl{background:var(--flb);color:var(--fl)}.w{width:100%}
 .row{display:flex;gap:10px}.row>*{flex:1}
-.set{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--ln)}
-.step{display:flex;align-items:center;gap:6px}.step b{width:28px;text-align:center;font-weight:600}.step button{width:46px;padding:0;font-size:20px}
 select,textarea{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--mut);border-radius:10px;padding:10px;width:100%}
 .room{width:100%;justify-content:space-between;background:none;border-radius:0;border-bottom:1px solid var(--ln);padding:12px 0;text-align:left}
 .bar{height:6px;background:var(--pl);border-radius:3px;overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:var(--ok)}
@@ -39,3 +37,7 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 input[type=text]{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--mut);border-radius:10px;padding:10px;width:100%;margin:6px 0 14px;min-height:46px}
 .warn{background:var(--flb);color:var(--fl);padding:10px 12px;border-radius:10px}.card{border-bottom:1px solid var(--ln);padding:14px 0}.card p{margin:2px 0 10px}#err{color:var(--fl);min-height:22px}
 progress{width:100%;height:10px;accent-color:var(--ok)}
+/* A long address or number stays on one line, so the room list never moves. */
+header.one>div{min-width:0}header.one h1,header.one small,.cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+/* Quick taps never zoom the screen. Pinching still does. */
+*{touch-action:manipulation}

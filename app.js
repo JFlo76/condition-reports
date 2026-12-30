@@ -21,7 +21,7 @@ const ROOMS = [ // [room, items]
   ['Compliance', ['Smoke Detector/CO Detector: 1 per floor', 'Electric Panel', 'Heater/AC/Thermostat', 'Water Heater']]
 ];
 const CATS = ['Cosmetic', 'Compliance', 'Code'];
-const VERSION = 8; // Shown on the first screen. Keep it the same as the number in sw.js.
+const VERSION = 9; // Shown on the first screen. Keep it the same as the number in sw.js.
 const MAX_SIDE = 1600, QUALITY = 0.75; // Photo shrinking.
 
 // ---------- Small helpers ----------
@@ -110,7 +110,7 @@ const V = {
     const r = room(R.view.r), x = R.skip[r[0]], n = itemsOf(r).length, d = done(r), nx = nextRoom(r[0]), used = itemsOf(r).some(i => { const o = get(key(r[0], i)); return o.s || o.t || o.p.length; });
     return head(r[0], x ? 'Not in this home' : d + ' of ' + n + ' done', 'rooms', up) + `<main>${warn()}<p id="msg" aria-live="polite">${esc(msg)}</p>${x ? '<p>This room is skipped.</p>' : `${used ? '' : '<button class="w" style="margin-bottom:14px" data-a="skip">Not in the home</button>'}<div class="grid">${itemsOf(r).map(i => {
       const o = get(key(r[0], i)), p = o.p.find(q => url[q]);
-      return `<button class="tile ${o.s ? 'is' + o.s : ''}" data-a="item" data-r="${esc(r[0])}" data-i="${esc(i)}">${p ? `<img src="${url[p]}" alt="">` : ''}<span>${esc(i)}<em>${({ ok: 'OK', flag: 'Flagged', na: 'Not in home' })[o.s] || 'To do'}${o.p.length ? ', ' + plural(o.p.length, 'photo') : ''}${o.t.trim() ? ', note' : ''}</em></span></button>`;
+      return `<button class="tile ${o.s ? 'is' + o.s : ''}" data-a="item" data-r="${esc(r[0])}" data-i="${esc(i)}">${p ? `<img src="${url[p]}" alt="">` : ''}<span>${esc(i).replace(/\//g, '/<wbr>')}<em>${({ ok: 'OK', flag: 'Flagged', na: 'Not in home' })[o.s] || 'To do'}${o.p.length ? ', ' + plural(o.p.length, 'photo') : ''}${o.t.trim() ? ', note' : ''}</em></span></button>`;
     }).join('')}</div>`}${x || used ? `<button class="w" style="margin-top:16px" data-a="skip">${x ? 'Add this room back' : 'Not in the home'}</button>` : ''}</main>
     <footer>${!x && d < n ? `<button class="y w" data-a="start">${ic.cam}${d ? 'Continue room' : 'Start room'}</button>` : nx ? `<button class="y w" data-a="grid" data-r="${esc(nx)}">Next: ${esc(nx)}</button>` : '<button class="y w" data-a="review">Review report</button>'}</footer>`;
   },
@@ -293,8 +293,8 @@ document.addEventListener('change', async e => {
   }
 });
 addEventListener('pagehide', closeCam);
-// Turned left (90), the camera cutout is on the left, so the right side is free to use.
-const turned = () => { document.documentElement.dataset.cutout = (window.orientation ?? screen.orientation?.angle) === 90 ? 'left' : ''; };
+// Sideways, the camera cutout is only on one side, so the other side is free to use.
+const turned = () => { document.documentElement.dataset.cutout = ({ 90: 'left', '-90': 'right', 270: 'right' })[window.orientation ?? screen.orientation?.angle] || ''; };
 addEventListener('orientationchange', turned); addEventListener('resize', turned); turned();
 (async () => {
   try { db = await openDb(); } catch (e) { $('#app').innerHTML = head('Condition reports', '') + '<main><p class="warn">This browser cannot save reports. Turn off Private Browsing and open the app again.</p></main>'; return; }
